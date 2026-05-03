@@ -260,6 +260,16 @@ export function setSourceAtom(next: string | null): void {
 // daemon round-trips.
 
 let fanOutSub: DaemonSubscription | null = null;
+// In-flight subscribe attach. Held at module scope so a re-running effect
+// (StrictMode double-mount, AppShell ↔ SimpleShell remount) can detect
+// "subscribe is already on its way" and skip starting a parallel one.
+let fanOutAttaching: Promise<void> | null = null;
+// Bumped on every teardown (daemonState !== "running"). An in-flight
+// attach captures `myGen` at start; if it doesn't match `fanOutGen` when
+// the subscribe finally resolves, the daemon has flipped state out from
+// under us and the resulting subscription is unsubscribed instead of
+// being installed.
+let fanOutGen = 0;
 let streamStatus: StreamStatus = "idle";
 let streamErrorMessage: string | null = null;
 let streamErrorStream: "logs" | null = null;
@@ -378,14 +388,13 @@ export function useLogsSubscriptionLifecycle(): void {
 
   useEffect(() => {
     if (daemonState !== "running") {
-      // Daemon is not in a state where logs.subscribe makes sense. Try
-      // to be polite about server-side cleanup if the socket is still
-      // reachable (state === "reconnecting" can briefly co-exist with
-      // a live socket); when the daemon is fully gone, the call simply
-      // fails silently. Then drop refs so the next "running" transition
-      // triggers a fresh fan-out attach.
+      // Bump the generation so any in-flight attach unsubs instead of
+      // installing a stale subscription, and drop the in-flight handle
+      // so the next "running" transition can start a fresh attach.
+      fanOutGen += 1;
       const staleFan = fanOutSub;
       fanOutSub = null;
+      fanOutAttaching = null;
       if (staleFan !== null) {
         staleFan.unsubscribe().catch(() => {});
       }
@@ -393,57 +402,66 @@ export function useLogsSubscriptionLifecycle(): void {
       return;
     }
 
-    // Daemon is running — ensure subscribe + fan-out attach. We use a
-    // local cancelled flag so an awaiting attach call doesn't write to
-    // module state if the daemon flips away from "running" mid-flight.
-    // `isCancelled` is a function (rather than `cancelled.current`) so
-    // TS doesn't narrow the flag to the false-literal across awaits.
-    const cancelled: { current: boolean } = { current: false };
-    const isCancelled = (): boolean => cancelled.current;
+    // Already subscribed (or subscribing) — do nothing. The subscription
+    // is a daemon-running-window singleton, NOT a per-mount resource.
+    // StrictMode double-mount, AppShell ↔ SimpleShell remount, and the
+    // app-mode toggle all re-run this effect; without this guard each
+    // re-run spawns a fresh `actions.subscribe("logs.event", …)` =
+    // a fresh daemon-side `logs.subscribe` task. The kernel's
+    // `logs.unsubscribe` is a no-op (known kernel bug — the daemon-
+    // side task only dies when the JSON-RPC connection closes), so
+    // every leaked task pushes the same event into our wrapped handler
+    // and the buffer ends up with N copies of every line.
+    if (fanOutSub !== null || fanOutAttaching !== null) {
+      if (fanOutSub !== null) setStatus("streaming");
+      return;
+    }
+
     setStatus("reconnecting");
-    (async () => {
+    const myGen = fanOutGen;
+    const attach: Promise<void> = (async () => {
       const attempt = (): Promise<DaemonSubscription> =>
         actions.subscribe("logs.event", pushEvent);
+      let sub: DaemonSubscription;
       try {
-        const sub = await attempt();
-        if (isCancelled()) {
-          await sub.unsubscribe().catch(() => {});
+        sub = await attempt();
+      } catch (e1) {
+        await new Promise((r) => setTimeout(r, 500));
+        try {
+          sub = await attempt();
+        } catch (e2) {
+          if (fanOutGen === myGen) {
+            console.warn("logs.event fan-out subscribe failed:", e2);
+            setStatus("idle");
+            setError(describeError(e2), "logs");
+          }
           return;
         }
-        fanOutSub = sub;
-        setStatus("streaming");
-        setError(null, null);
-      } catch (e1) {
-        if (isCancelled()) return;
-        await new Promise((r) => setTimeout(r, 500));
-        if (isCancelled()) return;
-        try {
-          const sub = await attempt();
-          if (isCancelled()) {
-            await sub.unsubscribe().catch(() => {});
-            return;
-          }
-          fanOutSub = sub;
-          setStatus("streaming");
-          setError(null, null);
-        } catch (e2) {
-          if (isCancelled()) return;
-          console.warn("logs.event fan-out subscribe failed:", e2);
-          setStatus("idle");
-          setError(describeError(e2), "logs");
-        }
       }
-    })().catch((e) => {
-      console.warn("useLogsSubscriptionLifecycle attach failed:", e);
+      if (fanOutGen !== myGen) {
+        // Daemon flipped away from "running" while we were awaiting the
+        // subscribe; the teardown branch ran first. Drop the sub instead
+        // of installing a phantom subscription against a dead connection.
+        await sub.unsubscribe().catch(() => {});
+        return;
+      }
+      fanOutSub = sub;
+      setStatus("streaming");
+      setError(null, null);
+    })();
+    fanOutAttaching = attach;
+    void attach.finally(() => {
+      if (fanOutAttaching === attach) fanOutAttaching = null;
     });
 
-    return () => {
-      // Daemon state changed away from "running" — flip the cancelled
-      // flag so any in-flight subscribe-attach noops. The teardown of
-      // the existing subscription happens in the daemonState !== "running"
-      // branch above when the next effect runs with the new state.
-      cancelled.current = true;
-    };
+    // No per-mount cleanup. Returning a cleanup that flips a cancelled
+    // flag (or even unsubscribes) is the wrong shape here: under
+    // StrictMode the cleanup runs immediately after the first attach
+    // starts, and the second mount-run would then spawn a *parallel*
+    // subscribe — every event then arrives twice. Tying the
+    // subscription to `daemonState` instead of mount lifecycle is the
+    // contract that keeps the daemon at exactly one task per running
+    // window.
   }, [daemonState, actions]);
 }
 
