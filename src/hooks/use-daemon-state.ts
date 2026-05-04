@@ -111,6 +111,20 @@ function subscribeLocal(cb: () => void): () => void {
 let unlistenState: UnlistenFn | null = null;
 let unlistenRpcEvent: UnlistenFn | null = null;
 let activeConsumers = 0;
+// StrictMode race guard. `ensureListeners()` is async (await listen()),
+// kicked off from useEffect without await. Under React StrictMode the
+// effect runs mount → cleanup → remount in dev, so cleanup can fire
+// while the FIRST listen() promise is still pending — `unlistenState` is
+// null at cleanup time, the unlisten is a no-op, and when listen()
+// finally resolves it stores its UnlistenFn into the module slot. The
+// remount kicks off a SECOND listen(); its UnlistenFn overwrites the
+// first when it resolves, permanently leaking the first listener.
+// Symptom: `daemon://rpc-event` fires twice per emit because two Tauri
+// listeners are alive, both fanning into the same `eventHandlers` map
+// → every log line lands in the buffer with × 2. Bumping this token on
+// every release lets a still-pending attach detect that its session is
+// stale when its listen() resolves and immediately unlisten itself.
+let listenerSession = 0;
 // Wrapped handlers registered via actions.subscribe(). One global listener
 // invokes every handler matching the incoming payload.event.
 const eventHandlers = new Map<RpcEventName, Set<(p: unknown) => void>>();
@@ -390,11 +404,17 @@ async function ensureListeners() {
     return;
   }
   activeConsumers++;
+  listenerSession += 1;
+  const mySession = listenerSession;
 
-  // EVT_STATE_CHANGED — drives DaemonSnapshot.state / hello / status / lastError.
-  unlistenState = await listen<DaemonStateChange>(
-    DaemonEvents.stateChanged,
-    ({ payload }) => {
+  // Attach both listeners in parallel. We do NOT assign to the module
+  // slots until BOTH resolve and we confirm our session is still
+  // current — otherwise a StrictMode cleanup that fired while we were
+  // awaiting would have left the module slot null at cleanup time, and
+  // we'd quietly install ourselves on top of a remount's already-active
+  // listeners (= the duplicate-fan-out bug).
+  const [stateUnlisten, rpcUnlisten] = await Promise.all([
+    listen<DaemonStateChange>(DaemonEvents.stateChanged, ({ payload }) => {
       const baselineTimestamp =
         payload.state === "running" && payload.status
           ? Date.now()
@@ -431,25 +451,38 @@ async function ensureListeners() {
           console.warn("teardownReactive failed:", e),
         );
       }
-    },
-  );
+    }),
+    // EVT_RPC_EVENT — THE ONE AND ONLY rpc-event subscription in the app (W1).
+    // Fans out to per-event handler sets registered via actions.subscribe().
+    listen<{ event: RpcEventName; params: unknown }>(
+      DaemonEvents.rpcEvent,
+      ({ payload }) => {
+        const set = eventHandlers.get(payload.event);
+        if (!set) return;
+        set.forEach((h) => {
+          try {
+            h(payload.params);
+          } catch (e) {
+            console.warn("rpc-event handler threw:", e);
+          }
+        });
+      },
+    ),
+  ]);
 
-  // EVT_RPC_EVENT — THE ONE AND ONLY rpc-event subscription in the app (W1).
-  // Fans out to per-event handler sets registered via actions.subscribe().
-  unlistenRpcEvent = await listen<{ event: RpcEventName; params: unknown }>(
-    DaemonEvents.rpcEvent,
-    ({ payload }) => {
-      const set = eventHandlers.get(payload.event);
-      if (!set) return;
-      set.forEach((h) => {
-        try {
-          h(payload.params);
-        } catch (e) {
-          console.warn("rpc-event handler threw:", e);
-        }
-      });
-    },
-  );
+  // Stale attach: a release (or HMR dispose) ran while we were awaiting.
+  // Discard our listeners immediately instead of installing them — the
+  // current session either has no consumers (so listeners shouldn't be
+  // active) or has been re-attached by a newer ensureListeners() that
+  // owns the current session token.
+  if (mySession !== listenerSession) {
+    stateUnlisten();
+    rpcUnlisten();
+    return;
+  }
+
+  unlistenState = stateUnlisten;
+  unlistenRpcEvent = rpcUnlisten;
 
   // Hydrate lastError in case the UI booted after the Rust side already errored.
   try {
@@ -485,6 +518,11 @@ async function ensureListeners() {
 function releaseListeners() {
   activeConsumers--;
   if (activeConsumers > 0) return;
+  // Bump the session BEFORE clearing slots: any ensureListeners() still
+  // awaiting its listen() promises will see mySession !== listenerSession
+  // when it resolves and unlisten itself instead of overwriting our
+  // (now-null) module slots.
+  listenerSession += 1;
   unlistenState?.();
   unlistenState = null;
   unlistenRpcEvent?.();
@@ -493,6 +531,60 @@ function releaseListeners() {
     clearInterval(pollInterval);
     pollInterval = null;
   }
+}
+
+// Vite HMR cleanup. This module owns the singleton Tauri listeners
+// (W1: exactly two `listen(DaemonEvents.*)` calls), the 1s poll
+// interval, the reactive-spine subscriptions (statusSub / peersSub),
+// and `eventHandlers` — the fan-out map that every `actions.subscribe`
+// call writes into. None of these are React state, so without an
+// explicit dispose the OLD module's references become unreachable
+// when Vite hot-replaces this file: the OLD listeners keep firing
+// against the OLD `eventHandlers` map (orphaned, but still receiving
+// every `daemon://rpc-event`), the OLD pollInterval keeps ticking,
+// and the OLD reactive-spine subscribe IDs leak on the daemon side
+// for the connection's lifetime. After even one save during dev,
+// notification fan-outs accumulate and `logs.event` (plus status /
+// peers events) start firing N+1 times per actual wire event.
+//
+// Tear everything down on the OLD module before the NEW one loads.
+// The NEW module's `useDaemonState` mount will re-attach via
+// `ensureListeners()` exactly once.
+if (typeof import.meta !== "undefined" && import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    // Same session bump as releaseListeners — cancels any in-flight
+    // attach so it doesn't store its UnlistenFn on the (about-to-be-
+    // orphaned) OLD module's slot, then leak across the HMR boundary.
+    listenerSession += 1;
+    unlistenState?.();
+    unlistenState = null;
+    unlistenRpcEvent?.();
+    unlistenRpcEvent = null;
+    if (pollInterval !== null) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    activeConsumers = 0;
+    // Tear down reactive-spine subscriptions so the daemon-side
+    // status.subscribe / peers.subscribe handles don't leak. These
+    // unsubscribe calls also `set?.delete(wrapped)` from
+    // `eventHandlers` via the closure returned from registerHandler,
+    // which is what stops the OLD wrappers from firing on top of the
+    // NEW module's wrappers if the listener teardown above races.
+    const pending: Array<Promise<void>> = [];
+    if (statusSub) pending.push(statusSub.unsubscribe().catch(() => {}));
+    if (peersSub) pending.push(peersSub.unsubscribe().catch(() => {}));
+    statusSub = null;
+    peersSub = null;
+    hasSeeded = false;
+    // The map itself becomes unreachable with the OLD module, but
+    // explicit clear here makes the intent obvious and is cheap.
+    eventHandlers.clear();
+    // Fire-and-forget — Vite doesn't await dispose. The kernel-side
+    // unsubscribes are idempotent (status / peers properly tear down,
+    // logs.unsubscribe is a no-op).
+    void Promise.all(pending);
+  });
 }
 
 // ─── Public API ────────────────────────────────────────────────────
