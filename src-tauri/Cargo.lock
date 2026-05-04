@@ -2852,9 +2852,9 @@ dependencies = [
 
 [[package]]
 name = "pim-core"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7605e97f37bd0ec10db3427d564d416aa3dd4997c22e2b0fc475f61c8b46024d"
+checksum = "54c3091e917e1e0a54a92d3efd42d7d9d19f5538d046e668f9fa0f70fa3bc56b"
 dependencies = [
  "bytes",
  "serde",
