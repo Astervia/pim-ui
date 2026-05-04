@@ -271,7 +271,10 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         &mut out,
         "# hand-managed /etc/resolv.conf own the resolver instead).",
     );
-    push_line(&mut out, "dns_servers = [\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\"]");
+    push_line(
+        &mut out,
+        "dns_servers = [\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\"]",
+    );
     push_blank(&mut out);
 
     // ── [gateway] ──────────────────────────────────────────────────
@@ -558,7 +561,10 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         &mut out,
         "# every paired device whose name starts with `device_name_prefix` and",
     );
-    push_line(&mut out, "# bridges the channel into the local TCP transport.");
+    push_line(
+        &mut out,
+        "# bridges the channel into the local TCP transport.",
+    );
     push_line(&mut out, "enabled = true");
     push_line(
         &mut out,
