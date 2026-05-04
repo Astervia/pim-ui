@@ -340,6 +340,33 @@ function pushEvent(evt: LogEvent): void {
   notifyBuffer();
 }
 
+// Vite HMR cleanup. When this module is replaced (you save a change in
+// dev), the OLD module's `fanOutSub` is about to be orphaned. Without
+// this hook the OLD `wrapped` handler stays registered in
+// `eventHandlers` (use-daemon-state.ts is a separate module that does
+// NOT hot-reload), so each `logs.event` notification fires both the
+// old and the new wrapped handlers — the old one pushes into a dead
+// buffer, the new one pushes into the live buffer, and you see the
+// log line once, but every additional save adds another stale handler.
+// Calling `unsubscribe` here removes the old wrapped handler from
+// `eventHandlers` (registerHandler's returned closure does the
+// `set?.delete(wrapped)` plus `daemon_unsubscribe` round-trip). The
+// kernel-side per-connection forwarder is untouched, so the new module
+// instance lands on an already-active stream and seeds via the
+// history-replayed flag (which is per-daemon-connection and only
+// fires once).
+if (typeof import.meta !== "undefined" && import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    const sub = fanOutSub;
+    fanOutSub = null;
+    fanOutAttaching = null;
+    fanOutGen += 1;
+    if (sub !== null) {
+      sub.unsubscribe().catch(() => {});
+    }
+  });
+}
+
 // Subscription is now driven solely by `actions.subscribe("logs.event", …)`
 // in `useLogsSubscriptionLifecycle` — that hook's `registerHandler`
 // (use-daemon-state.ts) already calls `daemon_subscribe → logs.subscribe`
