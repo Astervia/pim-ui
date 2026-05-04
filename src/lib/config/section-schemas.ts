@@ -140,6 +140,7 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "routing.max_hops",
       "routing.algorithm",
       "routing.route_expiry_s",
+      "routing.dns_servers",
     ],
   },
   relay: {

@@ -13,9 +13,15 @@
 //!
 //! Defaults shipped here:
 //!   - LAN UDP-broadcast discovery: ON
-//!   - Bluetooth PAN + radio discovery: ON
+//!   - Bluetooth RFCOMM (paired-device dial + TCP bridge): ON (Linux)
+//!   - Bluetooth PAN: OFF (kept in the template as opt-in — the daemon's
+//!     PAN watcher is intrusive on the controller and RFCOMM covers the
+//!     same "bring up a BT peer link" use case more cleanly)
 //!   - Wi-Fi Direct P2P: OFF (requires platform plumbing — `wpa_supplicant`
 //!     CONFIG_P2P on Linux — that desktop users can't be assumed to have)
+//!   - Routing DNS: 1.1.1.1 / 1.0.0.1 / 8.8.8.8 (handed to the system
+//!     resolver via `resolvectl dns pim0 …` while split-default routing
+//!     is engaged). Empty list opts out of resolver management.
 //!   - Default capability: relay + client (bitfield 0x03). The `Role`
 //!     enum toggles `[gateway].enabled` on top.
 //!
@@ -237,6 +243,35 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         "# How long learned routes survive before being re-advertised (seconds).",
     );
     push_line(&mut out, "route_expiry_s = 300");
+    push_line(
+        &mut out,
+        "# DNS resolvers handed to the system resolver (`resolvectl dns pim0 …` on",
+    );
+    push_line(
+        &mut out,
+        "# Linux/systemd-resolved) when split-default routing is engaged. Without",
+    );
+    push_line(
+        &mut out,
+        "# this list the resolver keeps its DHCP-provided upstream — which becomes",
+    );
+    push_line(
+        &mut out,
+        "# unreachable the moment wifi/wired uplink goes down — and `curl gmail.com`",
+    );
+    push_line(
+        &mut out,
+        "# fails even though the IP path through the mesh is live. Empty list = skip",
+    );
+    push_line(
+        &mut out,
+        "# DNS management entirely (corporate VPN tooling / NetworkManager / a",
+    );
+    push_line(
+        &mut out,
+        "# hand-managed /etc/resolv.conf own the resolver instead).",
+    );
+    push_line(&mut out, "dns_servers = [\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\"]");
     push_blank(&mut out);
 
     // ── [gateway] ──────────────────────────────────────────────────
@@ -338,11 +373,15 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         &mut out,
         "# transport then connects to that IP for the encrypted handshake.",
     );
-    // The bundled daemon's Bluetooth PAN watcher shells out to `bluetoothctl`
-    // (BlueZ — Linux only). On macOS it loops "Failed to switch bluetooth
-    // power on in 10 seconds" and exits with error every 16s. Default off
-    // until the daemon ships a CoreBluetooth-backed implementation; users
-    // can flip to `true` to experiment.
+    // PAN is OFF by default. It works on Linux (BlueZ) but the workflow is
+    // disruptive — it takes the Bluetooth controller through pair / NAP
+    // bridge / dnsmasq state and frequently leaves the host needing a BT
+    // restart afterwards. RFCOMM (the [bluetooth_rfcomm] section below) is
+    // the preferred BT path on Linux: it doesn't touch PAN/NAP and bridges
+    // straight into the existing TCP transport. The PAN section is kept here
+    // as opt-in for users who specifically want it (e.g. routing native
+    // Bluetooth-internet PAN traffic). On macOS it's additionally Linux-only
+    // at the daemon implementation level.
     #[cfg(target_os = "macos")]
     push_line(
         &mut out,
@@ -353,10 +392,17 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         &mut out,
         "# which is Linux-only; flip to `true` once a CoreBluetooth backend ships.",
     );
-    #[cfg(target_os = "macos")]
-    push_line(&mut out, "enabled = false");
     #[cfg(not(target_os = "macos"))]
-    push_line(&mut out, "enabled = true");
+    push_line(
+        &mut out,
+        "# Off by default on Linux too — PAN is intrusive and the [bluetooth_rfcomm]",
+    );
+    #[cfg(not(target_os = "macos"))]
+    push_line(
+        &mut out,
+        "# section below is the preferred BT path. Flip to `true` to opt in.",
+    );
+    push_line(&mut out, "enabled = false");
     push_line(&mut out, &format!("# {bt_iface_comment}."));
     push_line(&mut out, &format!("interface = \"{bt_iface}\""));
     push_line(
@@ -498,13 +544,22 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
     );
     push_line(
         &mut out,
-        "# Linux only — opt-in. Flip to true on a Linux node where you want",
+        "# Linux only. ON by default — RFCOMM is the preferred BT discovery path on",
     );
     push_line(
         &mut out,
-        "# RFCOMM-based peer link establishment in addition to (or instead of) PAN.",
+        "# Linux because it doesn't touch the PAN/NAP bridge or dnsmasq lifecycle.",
     );
-    push_line(&mut out, "enabled = false");
+    push_line(
+        &mut out,
+        "# Pair the controller with peers via the OS BT settings; the daemon dials",
+    );
+    push_line(
+        &mut out,
+        "# every paired device whose name starts with `device_name_prefix` and",
+    );
+    push_line(&mut out, "# bridges the channel into the local TCP transport.");
+    push_line(&mut out, "enabled = true");
     push_line(
         &mut out,
         "# RFCOMM channel to bind and dial. 22 avoids common SPP channel conflicts.",
@@ -672,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_lan_and_bluetooth_on_by_default() {
+    fn discovery_lan_on_bluetooth_pan_off_rfcomm_on_by_default() {
         let toml = render_default_config("n", Role::JoinTheMesh, &dd());
         let disco = toml.split("[discovery]").nth(1).expect("[discovery]");
         assert!(
@@ -685,39 +740,49 @@ mod tests {
         assert!(disco.contains("connect_relays = true"));
         assert!(disco.contains("connect_gateways = true"));
 
-        let bt = toml.split("[bluetooth]").nth(1).expect("[bluetooth]");
-        // [bluetooth].enabled is platform-conditional: off on macOS
-        // (bundled daemon's bluetoothctl-based watcher is Linux-only),
-        // on elsewhere.
-        #[cfg(target_os = "macos")]
+        // [bluetooth] PAN is OFF by default everywhere now — the section
+        // stays in the template as an opt-in, but the daemon doesn't
+        // touch the controller unless the operator flips it on.
+        let bt = toml
+            .split("[bluetooth]\n")
+            .nth(1)
+            .expect("[bluetooth] header on its own line");
         assert!(
             bt.contains("enabled = false"),
-            "expected macOS to default [bluetooth].enabled = false; got:\n{toml}"
+            "expected [bluetooth].enabled = false; got:\n{toml}"
         );
-        #[cfg(not(target_os = "macos"))]
+        // [bluetooth_rfcomm] is the preferred Linux BT path and ships ON.
+        // Split on the header on its own line so we don't match the
+        // `[bluetooth_rfcomm]` reference in the [bluetooth] preamble's
+        // comment ("PAN is intrusive and the [bluetooth_rfcomm] section
+        // below is the preferred BT path").
+        let rfcomm = toml
+            .split("\n[bluetooth_rfcomm]\n")
+            .nth(1)
+            .expect("[bluetooth_rfcomm] header on its own line");
         assert!(
-            bt.contains("enabled = true"),
-            "expected non-macOS to default [bluetooth].enabled = true; got:\n{toml}"
+            rfcomm.contains("enabled = true"),
+            "expected [bluetooth_rfcomm].enabled = true; got:\n{toml}"
         );
-        // radio_discovery_enabled is platform-conditional — off on
-        // macOS (TCC blocks blueutil-as-root) and on elsewhere.
-        #[cfg(target_os = "macos")]
         assert!(
-            bt.contains("radio_discovery_enabled = false"),
-            "expected macOS to default radio_discovery_enabled = false; got:\n{toml}"
+            rfcomm.contains("bridge_to_tcp = true"),
+            "expected [bluetooth_rfcomm].bridge_to_tcp = true; got:\n{toml}"
         );
-        #[cfg(not(target_os = "macos"))]
-        assert!(
-            bt.contains("radio_discovery_enabled = true"),
-            "expected non-macOS to default radio_discovery_enabled = true; got:\n{toml}"
-        );
-        assert!(bt.contains("auto_discover_peers = true"));
-        assert!(bt.contains("connect_pan = true"));
 
         let wfd = toml.split("[wifi_direct]").nth(1).expect("[wifi_direct]");
         assert!(
             wfd.contains("enabled = false"),
             "wifi_direct off by default; got:\n{toml}"
+        );
+    }
+
+    #[test]
+    fn routing_section_includes_default_dns_servers() {
+        let toml = render_default_config("n", Role::JoinTheMesh, &dd());
+        let routing = toml.split("[routing]").nth(1).expect("[routing]");
+        assert!(
+            routing.contains(r#"dns_servers = ["1.1.1.1", "1.0.0.1", "8.8.8.8"]"#),
+            "expected [routing].dns_servers default list; got:\n{toml}"
         );
     }
 

@@ -234,6 +234,11 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
     description: "How long a learned route remains in the table without being re-advertised.",
     unit: "ms",
   },
+  "routing.dns_servers": {
+    description:
+      "DNS resolvers handed to the system resolver (resolvectl on Linux) when split-default routing is engaged. Without this, when the local uplink (wifi/wired) goes down the resolver loses its DHCP-derived nameserver and hostnames stop resolving even though the IP path through the mesh is live. Empty list = let the OS resolver alone.",
+    default: "[\"1.1.1.1\", \"1.0.0.1\", \"8.8.8.8\"]",
+  },
 
   // ── relay ───────────────────────────────────────────────────────
   "relay.enabled": {

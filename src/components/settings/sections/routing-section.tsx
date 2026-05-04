@@ -3,11 +3,13 @@
  *
  * Spec:
  *   - 03-UI-SPEC §S1 (collapsed summary `max_hops {n}`)
- *   - 03-UI-SPEC §Form field labels (Maximum hops)
- *   - 03-CONTEXT D-19 (Phase 3 routing knobs — only `routing.max_hops`)
+ *   - 03-UI-SPEC §Form field labels (Maximum hops, DNS servers)
+ *   - 03-CONTEXT D-19 (Phase 3 routing knobs — `routing.max_hops` and
+ *     `routing.dns_servers`).
  *
- * Field (verbatim daemon wire name):
- *   - routing.max_hops → number Input
+ * Fields (verbatim daemon wire names):
+ *   - routing.max_hops    → number Input
+ *   - routing.dns_servers → comma-separated text Input → string[]
  *
  * Hooks consumed (Wave 2 / 03-04 contract):
  *   - useSectionSave("routing", form) — orchestrates dry_run -> real save.
@@ -39,6 +41,7 @@ import { useSettingsConfig } from "@/hooks/use-settings-config";
 
 interface RoutingValues {
   max_hops: string;
+  dns_servers: string;
 }
 
 export interface RoutingSectionProps {
@@ -52,8 +55,36 @@ function asString(v: unknown, fallback = ""): string {
   return fallback;
 }
 
+/**
+ * Format the wire-shape `string[]` as the comma-separated text the
+ * Input renders. Empty list becomes empty string so users see "no
+ * resolvers configured" instead of `[]`. Non-string entries (shouldn't
+ * happen given the daemon schema) are stringified defensively.
+ */
+function formatDnsServers(v: unknown): string {
+  if (!Array.isArray(v)) return "";
+  return v
+    .map((entry) => (typeof entry === "string" ? entry : String(entry ?? "")))
+    .filter((s) => s.length > 0)
+    .join(", ");
+}
+
+/**
+ * Parse the comma-separated text back into the wire `string[]`. Empty
+ * string => empty array (which the daemon treats as "do not manage the
+ * system resolver" — useful when a corporate VPN tool / NetworkManager
+ * dispatcher / hand-edited /etc/resolv.conf already owns DNS).
+ */
+function parseDnsServers(text: string): string[] {
+  return text
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
 const FIELD_KEY_MAP = {
   max_hops: "routing.max_hops",
+  dns_servers: "routing.dns_servers",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -66,6 +97,7 @@ export function RoutingSection({ open, onOpenChange }: RoutingSectionProps) {
     const b = base ?? {};
     return {
       max_hops: asString(getPath(b, "routing.max_hops")),
+      dns_servers: formatDnsServers(getPath(b, "routing.dns_servers")),
     };
   }, [base]);
 
@@ -78,6 +110,7 @@ export function RoutingSection({ open, onOpenChange }: RoutingSectionProps) {
     const hopsNum = Number(values.max_hops);
     return {
       "routing.max_hops": Number.isFinite(hopsNum) ? hopsNum : values.max_hops,
+      "routing.dns_servers": parseDnsServers(values.dns_servers),
     };
   };
 
@@ -101,9 +134,11 @@ export function RoutingSection({ open, onOpenChange }: RoutingSectionProps) {
   }, [fieldErrors, form]);
 
   const watched = form.watch();
+  const dnsCount = parseDnsServers(watched.dns_servers).length;
   const summary = (
     <span className="font-mono text-xs text-muted-foreground">
-      max_hops {watched.max_hops === "" ? "—" : watched.max_hops}
+      max_hops {watched.max_hops === "" ? "—" : watched.max_hops} ·{" "}
+      dns {dnsCount === 0 ? "off" : `${dnsCount} server${dnsCount === 1 ? "" : "s"}`}
     </span>
   );
 
@@ -146,6 +181,35 @@ export function RoutingSection({ open, onOpenChange }: RoutingSectionProps) {
                     {...field}
                   />
                 </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="dns_servers"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="flex items-center gap-2">
+                  <span>DNS servers</span>
+                  <WireNameTooltip wireName="routing.dns_servers" />
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    type="text"
+                    inputMode="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="1.1.1.1, 1.0.0.1, 8.8.8.8"
+                    {...field}
+                  />
+                </FormControl>
+                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                  comma-separated. handed to <code>resolvectl dns pim0 …</code> while
+                  routing is engaged. leave blank to skip resolver management.
+                </p>
                 <FormMessage />
               </FormItem>
             )}
