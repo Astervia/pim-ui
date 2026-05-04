@@ -90,6 +90,18 @@ function groupKey(e: LogEvent): string {
   return `${e.level}|${e.source}|${peer}|${e.message}`;
 }
 
+// Mirrors the expandable predicate inside LogRow. Kept here so the list
+// can decide which groups are eligible for the bulk expand-all chord
+// and so rowHeight() never inflates a row that won't actually render
+// the panel.
+function groupHasFields(g: LogGroup): boolean {
+  const f = g.rep.fields;
+  return f !== undefined && f !== null && Object.keys(f).length > 0;
+}
+function isGroupExpandable(g: LogGroup): boolean {
+  return groupHasFields(g) || g.events.length > 1 || g.rep.message.length > 80;
+}
+
 function groupConsecutive(events: readonly LogEvent[]): LogGroup[] {
   const out: LogGroup[] = [];
   let prevTimeBucket = "";
@@ -141,6 +153,29 @@ function formatEventForCopy(e: LogEvent): string {
       ? ""
       : ` peer=${e.peer_id}`;
   return `${e.ts} ${lvl} ${e.source}${peer} ${e.message}`;
+}
+
+/**
+ * Multi-line "expanded" copy block for a group that the user has
+ * expanded in the UI. Mirrors the structured key/value content shown
+ * in LogRow's expanded panel — header line, full message, fields JSON
+ * (when present), and per-occurrence timestamps for grouped duplicates.
+ * The header reuses the single-line format so each block is still
+ * grep-friendly when pasted alongside non-expanded lines.
+ */
+function formatGroupExpandedForCopy(g: LogGroup): string {
+  const e = g.rep;
+  const out: string[] = [formatEventForCopy(e)];
+  if (groupHasFields(g) === true) {
+    out.push("  fields:");
+    const json = JSON.stringify(e.fields, null, 2);
+    for (const ln of json.split("\n")) out.push(`    ${ln}`);
+  }
+  if (g.events.length > 1) {
+    out.push(`  occurrences (${g.events.length}):`);
+    for (const occ of g.events) out.push(`    ${occ.ts}`);
+  }
+  return out.join("\n");
 }
 
 export interface LogListProps {
@@ -252,6 +287,36 @@ export function LogList({ events, density, paused }: LogListProps) {
     });
   };
 
+  // Bulk expand/contract used by the `e` / `c` chords. Targets the
+  // current selection when one exists, otherwise all rows. Only adds
+  // keys for groups that are actually expandable so rowHeight doesn't
+  // reserve a phantom panel.
+  const expandTargets = useCallback(() => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      const useSelection = selection.size > 0;
+      for (const g of groups) {
+        if (useSelection === true && selection.has(g.key) === false) continue;
+        if (isGroupExpandable(g) === false) continue;
+        next.add(g.key);
+      }
+      return next;
+    });
+  }, [groups, selection]);
+
+  const contractTargets = useCallback(() => {
+    setExpanded((prev) => {
+      const useSelection = selection.size > 0;
+      if (useSelection === false) {
+        if (prev.size === 0) return prev;
+        return new Set();
+      }
+      const next = new Set(prev);
+      for (const key of selection) next.delete(key);
+      return next;
+    });
+  }, [selection]);
+
   const selectRow = useCallback(
     (key: string, idx: number, modifier: "single" | "toggle" | "range") => {
       if (modifier === "range" && anchorKey !== null) {
@@ -299,31 +364,52 @@ export function LogList({ events, density, paused }: LogListProps) {
 
   const copySelection = useCallback(async (): Promise<void> => {
     if (selection.size === 0) return;
-    const lines: string[] = [];
+    // Per-row decision: rows the user has expanded in the UI go to the
+    // clipboard as the multi-line "extended" block (header + fields +
+    // occurrences). Rows that are still collapsed copy as the single
+    // line they show on screen, with grouped duplicates expanding to
+    // one line per occurrence — that mirrors what's actually on the
+    // wire and matches the long-standing behavior.
+    const blocks: string[] = [];
+    let lineCount = 0;
+    let expandedCount = 0;
     for (const g of groups) {
       if (selection.has(g.key) === false) continue;
-      // Each occurrence inside a grouped duplicate becomes its own line
-      // — the clipboard mirrors what actually happened on the wire,
-      // not the deduped UI presentation.
-      for (const e of g.events) lines.push(formatEventForCopy(e));
+      if (expanded.has(g.key) === true && isGroupExpandable(g) === true) {
+        const block = formatGroupExpandedForCopy(g);
+        blocks.push(block);
+        lineCount += block.split("\n").length;
+        expandedCount += 1;
+        continue;
+      }
+      for (const e of g.events) {
+        blocks.push(formatEventForCopy(e));
+        lineCount += 1;
+      }
     }
-    if (lines.length === 0) return;
-    const text = lines.join("\n");
+    if (blocks.length === 0) return;
+    // Blank line between blocks gives expanded blocks breathing room
+    // when pasted alongside collapsed lines. Pure single-line copies
+    // still join cleanly because each "block" is just a single line.
+    const text = blocks.join(expandedCount > 0 ? "\n\n" : "\n");
     try {
       await navigator.clipboard.writeText(text);
       const groupCount = selection.size;
-      const lineCount = lines.length;
       const summary =
-        groupCount === lineCount
-          ? `${groupCount} row${groupCount === 1 ? "" : "s"}`
-          : `${groupCount} group${groupCount === 1 ? "" : "s"} · ${lineCount} lines`;
+        expandedCount === groupCount && expandedCount > 0
+          ? `${groupCount} expanded ${groupCount === 1 ? "block" : "blocks"}`
+          : expandedCount > 0
+            ? `${groupCount} rows · ${expandedCount} expanded · ${lineCount} lines`
+            : groupCount === lineCount
+              ? `${groupCount} row${groupCount === 1 ? "" : "s"}`
+              : `${groupCount} group${groupCount === 1 ? "" : "s"} · ${lineCount} lines`;
       toast.success(`copied ${summary}`, { duration: 2000 });
     } catch (e) {
       toast.error(
         `copy failed — ${e instanceof Error ? e.message : String(e)}`,
       );
     }
-  }, [groups, selection]);
+  }, [groups, selection, expanded]);
 
   // Global Cmd/Ctrl+C handler — only intercepts when nothing else is
   // editing text. The clipboard call is async; the keydown handler
@@ -367,6 +453,33 @@ export function LogList({ events, density, paused }: LogListProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selection.size, clearSelection]);
+
+  // `e` expands · `c` contracts. Targets the current selection when
+  // one exists, otherwise every row. Bare keys (no Cmd/Ctrl/Alt) so
+  // they don't fight the copy chord; suppressed inside text inputs.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey === true || e.ctrlKey === true || e.altKey === true) return;
+      const k = e.key;
+      if (k !== "e" && k !== "E" && k !== "c" && k !== "C") return;
+      const target = e.target as HTMLElement | null;
+      if (target !== null) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          target.isContentEditable === true
+        ) {
+          return;
+        }
+      }
+      e.preventDefault();
+      if (k === "e" || k === "E") expandTargets();
+      else contractTargets();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expandTargets, contractTargets]);
 
   const Row = ({ index, style }: ListChildComponentProps) => {
     const g = groups[index];
@@ -427,10 +540,9 @@ export function LogList({ events, density, paused }: LogListProps) {
     typeof navigator !== "undefined" &&
     /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const copyChord = isMac === true ? "⌘C" : "Ctrl+C";
-  const selectionLabel =
-    selection.size === 1
-      ? `1 row selected · ${copyChord} copy · esc clears`
-      : `${selection.size} rows selected · ${copyChord} copy · esc clears`;
+  const rowsLabel =
+    selection.size === 1 ? "1 row selected" : `${selection.size} rows selected`;
+  const selectionLabel = `${rowsLabel} · ${copyChord} copy · e/c expand · esc clears`;
 
   return (
     <div
