@@ -13,16 +13,26 @@ use tauri::{Listener, Manager, RunEvent, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().build())
-        .plugin(tauri_plugin_shell::init())
-        // Plan 05-01: register notification + positioner plugins.
-        // Tray construction code is added by Plan 05-04 in the .setup() hook.
+        // Plan 05-01: register notification plugin. Tray construction
+        // code is added by Plan 05-04 in the .setup() hook.
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_positioner::init())
         // Native save/open dialogs — used by Logs tab to let the user
         // pick where the debug snapshot is exported.
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    // Desktop-only plugins. Tauri's mobile target can build without
+    // these, but `tauri_plugin_shell` (sidecar daemon) and
+    // `tauri_plugin_positioner` (tray-icon positioning) make no sense
+    // on Android/iOS — Phase B replaces the sidecar with an in-process
+    // daemon library and removes the tray altogether.
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_shell::init())
+            .plugin(tauri_plugin_positioner::init());
+    }
+    builder
         .manage(daemon::DaemonConnection::new())
         .invoke_handler(tauri::generate_handler![
             rpc::commands::daemon_call,
