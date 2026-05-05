@@ -56,3 +56,20 @@ toml = "0.8"
 # this feature is used for production builds or when a dev server is not specified,
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
+
+# ---------------------------------------------------------------------------
+# Phase A scaffolding for in-tree kernel development.
+#
+# Uncomment the block below to redirect `pim-core` (and any future kernel
+# crates the UI consumes) at the local kernel checkout instead of crates.io.
+# Required for Phase B once `pim-daemon` becomes an in-process library —
+# the published crates will lag the kernel branch during that work.
+#
+# DO NOT commit this block uncommented unless the matching kernel crate
+# version has already been released on crates.io. The plan in
+# `../../plans/phase-b-android-runtime-and-ui.md` covers the publish
+# cadence.
+#
+# [patch.crates-io]
+# pim-core = { path = "../../kernel/crates/pim-core" }
+# ---------------------------------------------------------------------------
