@@ -1,0 +1,34 @@
+Tauri plugin registration manifest for Phase B Android.
+
+Once `cargo tauri android init` has generated the Gradle project,
+register the plugins by adding this block to the Android entry point
+(typically generated as `gen/android/app/src/main/java/<group>/<id>/MainActivity.kt`):
+
+    class MainActivity : TauriActivity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            registerPlugin(VpnServicePlugin::class.java)
+            registerPlugin(BluetoothPlugin::class.java)
+            registerPlugin(WifiP2pPlugin::class.java)
+        }
+    }
+
+Plugin handles (the strings used in `invoke('plugin:<handle>|<command>', ...)`)
+follow Tauri's convention of lowercased-with-dashes class names:
+
+    VpnServicePlugin   → 'pim-vpn'
+    BluetoothPlugin    → 'pim-bluetooth'
+    WifiP2pPlugin      → 'pim-wifi-p2p'
+
+The handle string is part of the plugin macro's expansion. If Tauri's
+generated `@TauriPlugin` annotation does not derive the desired handle
+from the class name, override with `@TauriPlugin(name = "pim-vpn")`.
+
+The TypeScript side imports look like:
+
+    import { invoke } from '@tauri-apps/api/core'
+    await invoke('plugin:pim-vpn|requestPermission')
+    await invoke('plugin:pim-vpn|start', { configPath: '/data/.../pim.toml' })
+
+Permissions (set in `gen/android/app/src/main/AndroidManifest.xml`):
+see `AndroidManifest.template.xml` in this directory.
