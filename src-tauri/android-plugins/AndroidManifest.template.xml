@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Phase B Android manifest template. Merge with the manifest generated
+  by `cargo tauri android init` (under `gen/android/app/src/main/`).
+  Tauri owns the `<application>` boilerplate, theme, MainActivity etc.
+  This template lists the app-level additions PIM needs:
+
+    1. Permissions for VpnService, Bluetooth, Wi-Fi P2P, foreground
+       service, multicast lock, post-notifications.
+    2. The `PimVpnService` declaration with the
+       `android.net.VpnService` intent filter (required by the system
+       to recognise it as a VPN provider).
+    3. Foreground service type declarations (api 34+) so the OS
+       knows which user-visible activity is being supported.
+
+  Comments mark which lines must NOT be missing on a real device.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Network access (always required). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
+    <!-- VpnService. The intent filter on the service below is what
+         actually authorises the role; the permission is informational. -->
+    <uses-permission android:name="android.permission.BIND_VPN_SERVICE"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Foreground service. Required as of api 28+; api 34+ also
+         demands a `foregroundServiceType` on the service tag. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
+    <!-- Bluetooth Classic + RFCOMM. CONNECT/SCAN are runtime perms on
+         api 31+; ACCESS_FINE_LOCATION is needed on api ≤ 30 for any
+         BT scan to surface results. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+
+    <!-- Wi-Fi P2P. NEARBY_WIFI_DEVICES on api 33+ replaces FINE_LOCATION
+         for P2P-related scans. -->
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+
+    <!-- Multicast lock — required to RECEIVE UDP broadcast on Android
+         Wi-Fi without flipping into low-power filter mode. The
+         pim-discovery layer holds this for its lifetime. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
+    <!-- Notifications (api 33+). Foreground service needs this to
+         display its sticky notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Boot completed receiver (optional Phase B+) so the user can
+         opt into auto-start on device boot. Default: not registered. -->
+    <!--
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    -->
+
+    <application>
+        <!-- VPN service. Phase B uses `connectedDevice` foreground
+             service type because the mesh communicates with nearby
+             physical peers; some devices also accept `dataSync`. -->
+        <service
+            android:name="org.astervia.pim.PimVpnService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>
