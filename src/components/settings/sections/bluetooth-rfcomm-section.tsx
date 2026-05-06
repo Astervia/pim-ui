@@ -13,6 +13,9 @@
  *   2. Channel + filtering (channel, device_name_prefix)
  *   3. Outbound dialing (outbound_enabled, poll_interval_ms)
  *   4. Bridge to local TCP (bridge_to_tcp)
+ *   5. Unreachable-peer cleanup (peer_cleanup_enabled,
+ *      max_unreachable_lifetime_s, cleanup_interval_s) — destructive,
+ *      opt-in. Daemon clamps values below 1 h / 60 s at runtime.
  */
 
 import { useEffect, useMemo } from "react";
@@ -43,6 +46,9 @@ interface BluetoothRfcommValues {
   outbound_enabled: boolean;
   poll_interval_ms: string;
   bridge_to_tcp: boolean;
+  peer_cleanup_enabled: boolean;
+  max_unreachable_lifetime_s: string;
+  cleanup_interval_s: string;
 }
 
 export interface BluetoothRfcommSectionProps {
@@ -68,6 +74,9 @@ const FIELD_KEY_MAP = {
   outbound_enabled: "bluetooth_rfcomm.outbound_enabled",
   poll_interval_ms: "bluetooth_rfcomm.poll_interval_ms",
   bridge_to_tcp: "bluetooth_rfcomm.bridge_to_tcp",
+  peer_cleanup_enabled: "bluetooth_rfcomm.peer_cleanup_enabled",
+  max_unreachable_lifetime_s: "bluetooth_rfcomm.max_unreachable_lifetime_s",
+  cleanup_interval_s: "bluetooth_rfcomm.cleanup_interval_s",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -100,6 +109,18 @@ export function BluetoothRfcommSection({
         getPath(b, "bluetooth_rfcomm.bridge_to_tcp"),
         true,
       ),
+      peer_cleanup_enabled: asBool(
+        getPath(b, "bluetooth_rfcomm.peer_cleanup_enabled"),
+        false,
+      ),
+      max_unreachable_lifetime_s: asString(
+        getPath(b, "bluetooth_rfcomm.max_unreachable_lifetime_s"),
+        "604800",
+      ),
+      cleanup_interval_s: asString(
+        getPath(b, "bluetooth_rfcomm.cleanup_interval_s"),
+        "21600",
+      ),
     };
   }, [base]);
 
@@ -122,6 +143,13 @@ export function BluetoothRfcommSection({
     "bluetooth_rfcomm.outbound_enabled": values.outbound_enabled,
     "bluetooth_rfcomm.poll_interval_ms": numOrString(values.poll_interval_ms),
     "bluetooth_rfcomm.bridge_to_tcp": values.bridge_to_tcp,
+    "bluetooth_rfcomm.peer_cleanup_enabled": values.peer_cleanup_enabled,
+    "bluetooth_rfcomm.max_unreachable_lifetime_s": numOrString(
+      values.max_unreachable_lifetime_s,
+    ),
+    "bluetooth_rfcomm.cleanup_interval_s": numOrString(
+      values.cleanup_interval_s,
+    ),
   });
 
   const { state, save, fieldErrors, sectionBannerError } = useSectionSave(
@@ -359,6 +387,99 @@ export function BluetoothRfcommSection({
                     <code>127.0.0.1:&lt;transport.listen_port&gt;</code> so
                     the normal PIM handshake / session pipeline is reused.
                     Turn off for discovery-only deployments.
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </fieldset>
+
+          {/* Unreachable-peer cleanup */}
+          <fieldset
+            disabled={off}
+            className="flex flex-col gap-4 border-l border-border/40 pl-4"
+          >
+            <legend className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+              Unreachable-peer cleanup
+            </legend>
+
+            <FormField
+              control={form.control}
+              name="peer_cleanup_enabled"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="flex items-center gap-2">
+                    <span>Auto-unpair unreachable peers</span>
+                    <WireNameTooltip wireName="bluetooth_rfcomm.peer_cleanup_enabled" />
+                  </FormLabel>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                      aria-label="Auto-unpair unreachable RFCOMM peers"
+                    />
+                  </FormControl>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    Destructive. Periodically unpairs paired peers whose
+                    last successful contact is older than the lifetime
+                    below. Default off — leave off unless you want the
+                    daemon to silently delete stale BlueZ pairings.
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="max_unreachable_lifetime_s"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="flex items-center gap-2">
+                    <span>Max unreachable lifetime (s)</span>
+                    <WireNameTooltip wireName="bluetooth_rfcomm.max_unreachable_lifetime_s" />
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={3600}
+                      step={3600}
+                      inputMode="numeric"
+                      {...field}
+                    />
+                  </FormControl>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    Threshold past which an unreachable paired peer is
+                    unpaired. Default <code>604800</code> (7 days). The
+                    daemon clamps values below 1 hour up to 1 hour.
+                  </p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="cleanup_interval_s"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="flex items-center gap-2">
+                    <span>Cleanup sweep interval (s)</span>
+                    <WireNameTooltip wireName="bluetooth_rfcomm.cleanup_interval_s" />
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={60}
+                      step={60}
+                      inputMode="numeric"
+                      {...field}
+                    />
+                  </FormControl>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    Cadence of the cleanup sweep. Default{" "}
+                    <code>21600</code> (6 hours). The daemon clamps values
+                    below 60 s up to 60 s.
                   </p>
                   <FormMessage />
                 </FormItem>

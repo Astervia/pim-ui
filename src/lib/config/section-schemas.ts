@@ -109,6 +109,9 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "bluetooth_rfcomm.outbound_enabled",
       "bluetooth_rfcomm.poll_interval_ms",
       "bluetooth_rfcomm.bridge_to_tcp",
+      "bluetooth_rfcomm.peer_cleanup_enabled",
+      "bluetooth_rfcomm.max_unreachable_lifetime_s",
+      "bluetooth_rfcomm.cleanup_interval_s",
     ],
   },
   wifi_direct: {
