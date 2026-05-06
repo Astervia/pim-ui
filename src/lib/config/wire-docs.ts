@@ -198,19 +198,19 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
   },
   "bluetooth_rfcomm.peer_cleanup_enabled": {
     description:
-      "Periodically unpair paired peers whose last successful contact is older than max_unreachable_lifetime_s. Destructive — default off.",
-    default: "false",
+      "Periodically unpair paired peers whose last successful contact is older than max_unreachable_lifetime_s. Destructive but default on — turn off if you manage Bluetooth pairings manually.",
+    default: "true",
   },
   "bluetooth_rfcomm.max_unreachable_lifetime_s": {
     description:
       "Threshold past which an unreachable paired peer is unpaired by the cleanup task. Daemon clamps values below 1 hour up to 1 hour.",
-    default: "604800",
+    default: "7200",
     unit: "s",
   },
   "bluetooth_rfcomm.cleanup_interval_s": {
     description:
       "Cadence of the unreachable-peer cleanup sweep. Daemon clamps values below 60 s up to 60 s.",
-    default: "21600",
+    default: "3600",
     unit: "s",
   },
 

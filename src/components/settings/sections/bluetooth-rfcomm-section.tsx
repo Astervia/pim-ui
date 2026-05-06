@@ -111,15 +111,15 @@ export function BluetoothRfcommSection({
       ),
       peer_cleanup_enabled: asBool(
         getPath(b, "bluetooth_rfcomm.peer_cleanup_enabled"),
-        false,
+        true,
       ),
       max_unreachable_lifetime_s: asString(
         getPath(b, "bluetooth_rfcomm.max_unreachable_lifetime_s"),
-        "604800",
+        "7200",
       ),
       cleanup_interval_s: asString(
         getPath(b, "bluetooth_rfcomm.cleanup_interval_s"),
-        "21600",
+        "3600",
       ),
     };
   }, [base]);
@@ -422,8 +422,9 @@ export function BluetoothRfcommSection({
                   <p className="font-mono text-xs text-muted-foreground">
                     Destructive. Periodically unpairs paired peers whose
                     last successful contact is older than the lifetime
-                    below. Default off — leave off unless you want the
-                    daemon to silently delete stale BlueZ pairings.
+                    below. Default <strong>on</strong> — turn off if you
+                    manage Bluetooth pairings manually and don&rsquo;t
+                    want the daemon to remove them.
                   </p>
                   <FormMessage />
                 </FormItem>
@@ -450,7 +451,7 @@ export function BluetoothRfcommSection({
                   </FormControl>
                   <p className="font-mono text-xs text-muted-foreground">
                     Threshold past which an unreachable paired peer is
-                    unpaired. Default <code>604800</code> (7 days). The
+                    unpaired. Default <code>7200</code> (2 hours). The
                     daemon clamps values below 1 hour up to 1 hour.
                   </p>
                   <FormMessage />
@@ -478,7 +479,7 @@ export function BluetoothRfcommSection({
                   </FormControl>
                   <p className="font-mono text-xs text-muted-foreground">
                     Cadence of the cleanup sweep. Default{" "}
-                    <code>21600</code> (6 hours). The daemon clamps values
+                    <code>3600</code> (1 hour). The daemon clamps values
                     below 60 s up to 60 s.
                   </p>
                   <FormMessage />
