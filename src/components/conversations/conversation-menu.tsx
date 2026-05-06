@@ -1,14 +1,16 @@
 /**
  * <ConversationMenu /> — destructive-action affordances for the
- * active conversation: "delete history" (per-peer message wipe) and
- * "forget peer" (drop the cached identity, optionally also wipe
- * messages).
+ * active conversation:
+ *
+ * - "delete history" → drops the per-peer message rows; the cached
+ *   identity stays so the peer remains messageable.
+ * - "forget peer" → drops the cached identity. The messaging plugin
+ *   wipes its own per-peer history via the daemon's
+ *   `on_peer_forgotten` lifecycle hook, so the conversation row is
+ *   gone too.
  *
  * Each action goes through an <AlertDialog /> confirm — these are
- * destructive operations and the user should be sure. The menu
- * itself is a small popover-style flyout anchored to the trigger
- * button (built with <details> for keyboard + click-outside without
- * pulling in a popover primitive).
+ * destructive operations and the user should be sure.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -34,7 +36,7 @@ export interface ConversationMenuProps {
   onConversationGone?: (peerNodeId: string) => void;
 }
 
-type ConfirmKind = "delete-history" | "forget-keep" | "forget-wipe";
+type ConfirmKind = "delete-history" | "forget-peer";
 
 export function ConversationMenu({
   conversation,
@@ -69,31 +71,20 @@ export function ConversationMenu({
         await callDaemon("messages.delete_conversation", {
           peer_node_id: conversation.peer_node_id,
         });
-      } else if (confirm === "forget-keep") {
-        await callDaemon("peers.forget", {
-          node_id: conversation.peer_node_id,
-          also_delete_messages: false,
-        });
       } else {
-        // forget-wipe
+        // forget-peer — daemon drops the identity and notifies plugins
+        // via `on_peer_forgotten`; the messaging plugin clears its own
+        // per-peer rows + emits a `history_cleared` event.
         await callDaemon("peers.forget", {
           node_id: conversation.peer_node_id,
-          also_delete_messages: true,
         });
       }
       // Daemon emits HistoryCleared / PeerSeen events that flush the
       // live caches; refresh the conversations list once for the
       // (rare) case where the live event was missed.
       void refreshConversations();
-      // For "delete-history" the cached identity stays — the
-      // conversation row may still appear if a future message arrives,
-      // but it's gone for now. For "forget-keep" the row stays under
-      // the now-fallback short-id name. For "forget-wipe" the row is
-      // gone too.
-      if (confirm === "delete-history" || confirm === "forget-wipe") {
-        if (onConversationGone !== undefined) {
-          onConversationGone(conversation.peer_node_id);
-        }
+      if (onConversationGone !== undefined) {
+        onConversationGone(conversation.peer_node_id);
       }
       setConfirm(null);
     } catch (e) {
@@ -139,14 +130,8 @@ export function ConversationMenu({
           <MenuItem onClick={() => openConfirm("delete-history")}>
             delete history
           </MenuItem>
-          <MenuItem onClick={() => openConfirm("forget-keep")}>
+          <MenuItem onClick={() => openConfirm("forget-peer")} destructive>
             forget peer
-          </MenuItem>
-          <MenuItem
-            onClick={() => openConfirm("forget-wipe")}
-            destructive
-          >
-            forget peer + wipe history
           </MenuItem>
         </div>
       </details>
@@ -162,16 +147,12 @@ export function ConversationMenu({
             <AlertDialogTitle>
               {confirm === "delete-history"
                 ? "delete conversation history?"
-                : confirm === "forget-keep"
-                  ? "forget peer identity?"
-                  : "forget peer + wipe history?"}
+                : "forget peer?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm === "delete-history"
                 ? `every message exchanged with ${conversation.name} will be deleted from this device. their cached identity (x25519) is kept so you can still message them.`
-                : confirm === "forget-keep"
-                  ? `${conversation.name}'s cached x25519 will be removed — they cannot be messaged again until re-imported or rediscovered. message history is preserved.`
-                  : `${conversation.name}'s cached x25519 AND every message exchanged with them will be deleted from this device. this cannot be undone.`}
+                : `${conversation.name}'s cached x25519 will be removed and the messaging plugin will wipe the conversation history. they cannot be messaged again until re-imported or rediscovered.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error !== null ? (

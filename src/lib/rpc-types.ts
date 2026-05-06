@@ -328,26 +328,20 @@ export interface PeersImportIdentityResult {
 }
 
 /**
- * Forget a peer's identity from the messaging keystore. The default
- * (less-destructive) variant keeps the message history so revoking
- * trust doesn't double as data loss; pass `also_delete_messages: true`
- * for a full per-peer wipe.
+ * Forget a peer's identity from the daemon's keystore. Loaded plugins
+ * (e.g. messaging) receive an `on_peer_forgotten` lifecycle hook on
+ * the daemon side and decide for themselves whether to wipe their
+ * per-peer state (the messaging plugin clears the local message
+ * history + conversation row + emits a `history_cleared` event).
  */
 export interface PeersForgetParams {
   /** 32-char lowercase hex NodeId. */
   node_id: string;
-  /** When true, extends the same SQLite transaction with a per-peer
-   *  message + conversation wipe. Default false. */
-  also_delete_messages?: boolean;
 }
 
 export interface PeersForgetResult {
-  /** True when a `peers_seen` row was actually removed. */
+  /** True when a peer-directory row was actually removed. */
   forgot_identity: boolean;
-  /** Number of `messages` rows deleted (0 unless `also_delete_messages`). */
-  deleted_messages: number;
-  /** True when a `conversations_meta` row was removed. */
-  deleted_conversation: boolean;
 }
 
 export interface MessagesDeleteConversationParams {
