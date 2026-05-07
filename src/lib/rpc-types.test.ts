@@ -49,6 +49,7 @@ const _methods: RpcMethodName[] = [
   "gateway.unsubscribe",
   "config.get",
   "config.save",
+  "mesh.status",
   "logs.subscribe",
   "logs.unsubscribe",
 ];
@@ -87,6 +88,7 @@ const _methodLookup: Record<RpcMethodName, true> = {
   "gateway.unsubscribe": true,
   "config.get": true,
   "config.save": true,
+  "mesh.status": true,
   "logs.subscribe": true,
   "logs.unsubscribe": true,
   "messages.list_conversations": true,

@@ -546,6 +546,31 @@ export interface GatewayEvent {
   detail?: Record<string, unknown>;
 }
 
+// ─── §5.5b mesh ──────────────────────────────────────────────────────
+
+/**
+ * Read-only snapshot of the local node's private-mesh membership.
+ *
+ * Returned by `mesh.status`. The passphrase itself is never sent over
+ * the RPC; `fingerprint` is the public 8-byte display value derived
+ * from the same Argon2id-stretched secret the daemon uses for the
+ * handshake/discovery sub-keys, so two operators can confirm two
+ * nodes share a mesh without comparing passphrases.
+ */
+export interface MeshStatusResult {
+  /** Mesh mode. `"open"` is the daemon default (no `[mesh]` section
+   *  configured); `"private"` means the daemon is gating discovery +
+   *  handshake on a passphrase-derived secret. */
+  mode: "open" | "private";
+  /** Cosmetic mesh label cloned from `[mesh].mesh_id`; mixed into the
+   *  KDF salt, so two meshes that share a passphrase but use different
+   *  `mesh_id`s derive distinct secrets. `null` when unset. */
+  mesh_id: string | null;
+  /** Lowercase-hex 8-byte (16 char) fingerprint. `null` when
+   *  `mode === "open"`; populated when `mode === "private"`. */
+  fingerprint: string | null;
+}
+
 // ─── §5.5 config ─────────────────────────────────────────────────────
 
 export type ConfigFormat = "toml" | "json";
@@ -853,6 +878,10 @@ export interface RpcMethodMap {
   // §5.5
   "config.get": { params: ConfigGetParams; result: ConfigGetResult };
   "config.save": { params: ConfigSaveParams; result: ConfigSaveResult };
+  // §5.5b mesh — read-only status. Mutating the mesh (set/clear
+  // passphrase, change mode) goes through `config.save` so the daemon
+  // can re-derive the Argon2id secret and reload.
+  "mesh.status": { params: null; result: MeshStatusResult };
   // §5.6
   "logs.subscribe": {
     params: LogsSubscribeParams;
