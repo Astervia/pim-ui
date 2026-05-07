@@ -18,6 +18,7 @@
 import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { CollapsibleCliPanel } from "@/components/settings/collapsible-cli-panel";
+import { PeerCleanupSubsection } from "@/components/settings/peer-cleanup-subsection";
 import { RawWinsBanner } from "@/components/settings/raw-wins-banner";
 import { SectionSaveFooter } from "@/components/settings/section-save-footer";
 import { WireNameTooltip } from "@/components/settings/wire-name-tooltip";
@@ -43,6 +44,10 @@ interface WifiDirectValues {
   listen_channel: string;
   op_channel: string;
   connect_method: string;
+  // [wifi_direct.peer_cleanup]
+  peer_cleanup_enabled: boolean;
+  peer_cleanup_max_unreachable_lifetime_s: string;
+  peer_cleanup_interval_s: string;
 }
 
 export interface WifiDirectSectionProps {
@@ -68,6 +73,10 @@ const FIELD_KEY_MAP = {
   listen_channel: "wifi_direct.listen_channel",
   op_channel: "wifi_direct.op_channel",
   connect_method: "wifi_direct.connect_method",
+  peer_cleanup_enabled: "wifi_direct.peer_cleanup.enabled",
+  peer_cleanup_max_unreachable_lifetime_s:
+    "wifi_direct.peer_cleanup.max_unreachable_lifetime_s",
+  peer_cleanup_interval_s: "wifi_direct.peer_cleanup.cleanup_interval_s",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -88,6 +97,18 @@ export function WifiDirectSection({
       listen_channel: asString(getPath(b, "wifi_direct.listen_channel")),
       op_channel: asString(getPath(b, "wifi_direct.op_channel")),
       connect_method: asString(getPath(b, "wifi_direct.connect_method")),
+      peer_cleanup_enabled: asBool(
+        getPath(b, "wifi_direct.peer_cleanup.enabled"),
+        true,
+      ),
+      peer_cleanup_max_unreachable_lifetime_s: asString(
+        getPath(b, "wifi_direct.peer_cleanup.max_unreachable_lifetime_s"),
+        "7200",
+      ),
+      peer_cleanup_interval_s: asString(
+        getPath(b, "wifi_direct.peer_cleanup.cleanup_interval_s"),
+        "3600",
+      ),
     };
   }, [base]);
 
@@ -110,6 +131,13 @@ export function WifiDirectSection({
     "wifi_direct.listen_channel": numOrString(values.listen_channel),
     "wifi_direct.op_channel": numOrString(values.op_channel),
     "wifi_direct.connect_method": values.connect_method,
+    "wifi_direct.peer_cleanup.enabled": values.peer_cleanup_enabled,
+    "wifi_direct.peer_cleanup.max_unreachable_lifetime_s": numOrString(
+      values.peer_cleanup_max_unreachable_lifetime_s,
+    ),
+    "wifi_direct.peer_cleanup.cleanup_interval_s": numOrString(
+      values.peer_cleanup_interval_s,
+    ),
   });
 
   const { state, save, fieldErrors, sectionBannerError } = useSectionSave(
@@ -315,6 +343,19 @@ export function WifiDirectSection({
               )}
             />
           </fieldset>
+
+          <PeerCleanupSubsection
+            wirePrefix="wifi_direct.peer_cleanup"
+            control={form.control}
+            enabledName="peer_cleanup_enabled"
+            lifetimeName="peer_cleanup_max_unreachable_lifetime_s"
+            intervalName="peer_cleanup_interval_s"
+            copy={{
+              noun: "Wi-Fi Direct lifecycle row",
+              defaultLifetimeS: 7200,
+              defaultIntervalS: 3600,
+            }}
+          />
         </div>
 
         <SectionSaveFooter

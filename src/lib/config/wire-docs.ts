@@ -64,6 +64,21 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
     description: "Idle interval before sending a keepalive probe over an established peer connection.",
     unit: "ms",
   },
+  "transport.peer_cleanup.enabled": {
+    description:
+      "Periodically drop discovered reconnect targets the daemon hasn't observed in a long time. Bounds in-memory growth of the reconnect set.",
+    default: "true",
+  },
+  "transport.peer_cleanup.max_unreachable_lifetime_s": {
+    description: "Threshold past which a discovered target is considered stale. Daemon clamps below 1 hour to 1 hour.",
+    default: "604800",
+    unit: "s",
+  },
+  "transport.peer_cleanup.cleanup_interval_s": {
+    description: "Cadence of the cleanup sweep. Daemon clamps below 60 s to 60 s.",
+    default: "3600",
+    unit: "s",
+  },
 
   // ── discovery ───────────────────────────────────────────────────
   "discovery.enabled": {
@@ -167,6 +182,21 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
     description: "Maximum time the daemon waits for the bluetooth radio to come up at startup.",
     unit: "ms",
   },
+  "bluetooth.peer_cleanup.enabled": {
+    description:
+      "Periodically unpair PAN-paired peers whose last successful contact is older than the lifetime. Destructive but on by default.",
+    default: "true",
+  },
+  "bluetooth.peer_cleanup.max_unreachable_lifetime_s": {
+    description: "Threshold past which an unreachable PAN-paired peer is unpaired. Daemon clamps below 1 hour to 1 hour.",
+    default: "7200",
+    unit: "s",
+  },
+  "bluetooth.peer_cleanup.cleanup_interval_s": {
+    description: "Cadence of the PAN cleanup sweep. Daemon clamps below 60 s to 60 s.",
+    default: "3600",
+    unit: "s",
+  },
 
   // ── bluetooth_rfcomm ────────────────────────────────────────────
   "bluetooth_rfcomm.enabled": {
@@ -196,6 +226,21 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
       "Bridge established RFCOMM sessions into 127.0.0.1:<transport.listen_port> so normal PIM handshakes are reused. Disable for discovery-only deployments.",
     default: "true",
   },
+  "bluetooth_rfcomm.peer_cleanup.enabled": {
+    description:
+      "Periodically unpair RFCOMM-paired peers whose last successful contact is older than the lifetime. Destructive but on by default.",
+    default: "true",
+  },
+  "bluetooth_rfcomm.peer_cleanup.max_unreachable_lifetime_s": {
+    description: "Threshold past which an unreachable RFCOMM-paired peer is unpaired. Daemon clamps below 1 hour to 1 hour.",
+    default: "7200",
+    unit: "s",
+  },
+  "bluetooth_rfcomm.peer_cleanup.cleanup_interval_s": {
+    description: "Cadence of the RFCOMM cleanup sweep. Daemon clamps below 60 s to 60 s.",
+    default: "3600",
+    unit: "s",
+  },
 
   // ── wifi_direct ─────────────────────────────────────────────────
   "wifi_direct.enabled": {
@@ -215,6 +260,21 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
   "wifi_direct.scan_interval_ms": {
     description: "How often to scan for nearby Wi-Fi Direct devices.",
     unit: "ms",
+  },
+  "wifi_direct.peer_cleanup.enabled": {
+    description:
+      "Periodically drop stale Wi-Fi Direct lifecycle rows. Bounds the daemon-side memory footprint of the WFD peer table.",
+    default: "true",
+  },
+  "wifi_direct.peer_cleanup.max_unreachable_lifetime_s": {
+    description: "Threshold past which a WFD peer is considered stale. Daemon clamps below 1 hour to 1 hour.",
+    default: "7200",
+    unit: "s",
+  },
+  "wifi_direct.peer_cleanup.cleanup_interval_s": {
+    description: "Cadence of the WFD cleanup sweep. Daemon clamps below 60 s to 60 s.",
+    default: "3600",
+    unit: "s",
   },
 
   // ── routing ─────────────────────────────────────────────────────

@@ -97,6 +97,9 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "bluetooth.bluetoothctl_timeout_s",
       "bluetooth.discoverable_timeout_s",
       "bluetooth.startup_timeout_ms",
+      "bluetooth.peer_cleanup.enabled",
+      "bluetooth.peer_cleanup.max_unreachable_lifetime_s",
+      "bluetooth.peer_cleanup.cleanup_interval_s",
     ],
   },
   bluetooth_rfcomm: {
@@ -109,6 +112,9 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "bluetooth_rfcomm.outbound_enabled",
       "bluetooth_rfcomm.poll_interval_ms",
       "bluetooth_rfcomm.bridge_to_tcp",
+      "bluetooth_rfcomm.peer_cleanup.enabled",
+      "bluetooth_rfcomm.peer_cleanup.max_unreachable_lifetime_s",
+      "bluetooth_rfcomm.peer_cleanup.cleanup_interval_s",
     ],
   },
   wifi_direct: {
@@ -121,6 +127,9 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "wifi_direct.listen_channel",
       "wifi_direct.op_channel",
       "wifi_direct.connect_method",
+      "wifi_direct.peer_cleanup.enabled",
+      "wifi_direct.peer_cleanup.max_unreachable_lifetime_s",
+      "wifi_direct.peer_cleanup.cleanup_interval_s",
     ],
   },
   transport: {
@@ -131,6 +140,9 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
       "transport.listen_port",
       "transport.max_reconnect_attempts",
       "transport.connect_timeout_ms",
+      "transport.peer_cleanup.enabled",
+      "transport.peer_cleanup.max_unreachable_lifetime_s",
+      "transport.peer_cleanup.cleanup_interval_s",
     ],
   },
   routing: {
