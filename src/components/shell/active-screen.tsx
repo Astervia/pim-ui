@@ -37,6 +37,7 @@ import { SettingsScreen } from "@/screens/settings";
 import { RouteScreen } from "@/screens/routing";
 import { GatewayScreen } from "@/screens/gateway";
 import { MessagesScreen } from "@/screens/messages";
+import { MeshScreen } from "@/screens/mesh";
 import { AboutScreen } from "@/screens/about";
 import { usePeerDetail } from "@/hooks/use-peer-detail";
 import { usePairApproval } from "@/hooks/use-pair-approval";
@@ -169,6 +170,10 @@ function renderScreen(
     case "messages":
       // 2026-04-30: encrypted peer-to-peer messaging tab.
       return <MessagesScreen />;
+    case "mesh":
+      // 2026-05-06: read-only view of the local node's private-mesh
+      // membership (mode + mesh_id + fingerprint via mesh.status RPC).
+      return <MeshScreen />;
     case "about":
       // ⌘7 — dedicated About surface (split out of the previous Settings
       // section). Houses app + daemon version, credits, repo link,
