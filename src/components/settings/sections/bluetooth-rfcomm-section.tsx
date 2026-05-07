@@ -18,6 +18,7 @@
 import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { CollapsibleCliPanel } from "@/components/settings/collapsible-cli-panel";
+import { PeerCleanupSubsection } from "@/components/settings/peer-cleanup-subsection";
 import { RawWinsBanner } from "@/components/settings/raw-wins-banner";
 import { SectionSaveFooter } from "@/components/settings/section-save-footer";
 import { WireNameTooltip } from "@/components/settings/wire-name-tooltip";
@@ -43,6 +44,10 @@ interface BluetoothRfcommValues {
   outbound_enabled: boolean;
   poll_interval_ms: string;
   bridge_to_tcp: boolean;
+  // [bluetooth_rfcomm.peer_cleanup]
+  peer_cleanup_enabled: boolean;
+  peer_cleanup_max_unreachable_lifetime_s: string;
+  peer_cleanup_interval_s: string;
 }
 
 export interface BluetoothRfcommSectionProps {
@@ -68,6 +73,10 @@ const FIELD_KEY_MAP = {
   outbound_enabled: "bluetooth_rfcomm.outbound_enabled",
   poll_interval_ms: "bluetooth_rfcomm.poll_interval_ms",
   bridge_to_tcp: "bluetooth_rfcomm.bridge_to_tcp",
+  peer_cleanup_enabled: "bluetooth_rfcomm.peer_cleanup.enabled",
+  peer_cleanup_max_unreachable_lifetime_s:
+    "bluetooth_rfcomm.peer_cleanup.max_unreachable_lifetime_s",
+  peer_cleanup_interval_s: "bluetooth_rfcomm.peer_cleanup.cleanup_interval_s",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -100,6 +109,18 @@ export function BluetoothRfcommSection({
         getPath(b, "bluetooth_rfcomm.bridge_to_tcp"),
         true,
       ),
+      peer_cleanup_enabled: asBool(
+        getPath(b, "bluetooth_rfcomm.peer_cleanup.enabled"),
+        true,
+      ),
+      peer_cleanup_max_unreachable_lifetime_s: asString(
+        getPath(b, "bluetooth_rfcomm.peer_cleanup.max_unreachable_lifetime_s"),
+        "7200",
+      ),
+      peer_cleanup_interval_s: asString(
+        getPath(b, "bluetooth_rfcomm.peer_cleanup.cleanup_interval_s"),
+        "3600",
+      ),
     };
   }, [base]);
 
@@ -122,6 +143,13 @@ export function BluetoothRfcommSection({
     "bluetooth_rfcomm.outbound_enabled": values.outbound_enabled,
     "bluetooth_rfcomm.poll_interval_ms": numOrString(values.poll_interval_ms),
     "bluetooth_rfcomm.bridge_to_tcp": values.bridge_to_tcp,
+    "bluetooth_rfcomm.peer_cleanup.enabled": values.peer_cleanup_enabled,
+    "bluetooth_rfcomm.peer_cleanup.max_unreachable_lifetime_s": numOrString(
+      values.peer_cleanup_max_unreachable_lifetime_s,
+    ),
+    "bluetooth_rfcomm.peer_cleanup.cleanup_interval_s": numOrString(
+      values.peer_cleanup_interval_s,
+    ),
   });
 
   const { state, save, fieldErrors, sectionBannerError } = useSectionSave(
@@ -365,6 +393,19 @@ export function BluetoothRfcommSection({
               )}
             />
           </fieldset>
+
+          <PeerCleanupSubsection
+            wirePrefix="bluetooth_rfcomm.peer_cleanup"
+            control={form.control}
+            enabledName="peer_cleanup_enabled"
+            lifetimeName="peer_cleanup_max_unreachable_lifetime_s"
+            intervalName="peer_cleanup_interval_s"
+            copy={{
+              noun: "BlueZ pairing",
+              defaultLifetimeS: 7200,
+              defaultIntervalS: 3600,
+            }}
+          />
         </div>
 
         <SectionSaveFooter

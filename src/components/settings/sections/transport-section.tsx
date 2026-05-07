@@ -16,6 +16,7 @@
 import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { CollapsibleCliPanel } from "@/components/settings/collapsible-cli-panel";
+import { PeerCleanupSubsection } from "@/components/settings/peer-cleanup-subsection";
 import { RawWinsBanner } from "@/components/settings/raw-wins-banner";
 import { SectionSaveFooter } from "@/components/settings/section-save-footer";
 import { WireNameTooltip } from "@/components/settings/wire-name-tooltip";
@@ -38,6 +39,11 @@ interface TransportValues {
   listen_port: string;
   max_reconnect_attempts: string;
   connect_timeout_ms: string;
+  // [transport.peer_cleanup] — bounds
+  // ReconnectManager.discovered_targets memory growth.
+  peer_cleanup_enabled: boolean;
+  peer_cleanup_max_unreachable_lifetime_s: string;
+  peer_cleanup_interval_s: string;
 }
 
 export interface TransportSectionProps {
@@ -51,10 +57,19 @@ function asString(v: unknown, fallback = ""): string {
   return fallback;
 }
 
+function asBool(v: unknown, fallback = false): boolean {
+  if (typeof v === "boolean") return v;
+  return fallback;
+}
+
 const FIELD_KEY_MAP = {
   listen_port: "transport.listen_port",
   max_reconnect_attempts: "transport.max_reconnect_attempts",
   connect_timeout_ms: "transport.connect_timeout_ms",
+  peer_cleanup_enabled: "transport.peer_cleanup.enabled",
+  peer_cleanup_max_unreachable_lifetime_s:
+    "transport.peer_cleanup.max_unreachable_lifetime_s",
+  peer_cleanup_interval_s: "transport.peer_cleanup.cleanup_interval_s",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -74,6 +89,18 @@ export function TransportSection({ open, onOpenChange }: TransportSectionProps) 
         getPath(b, "transport.max_reconnect_attempts"),
       ),
       connect_timeout_ms: asString(getPath(b, "transport.connect_timeout_ms")),
+      peer_cleanup_enabled: asBool(
+        getPath(b, "transport.peer_cleanup.enabled"),
+        true,
+      ),
+      peer_cleanup_max_unreachable_lifetime_s: asString(
+        getPath(b, "transport.peer_cleanup.max_unreachable_lifetime_s"),
+        "604800",
+      ),
+      peer_cleanup_interval_s: asString(
+        getPath(b, "transport.peer_cleanup.cleanup_interval_s"),
+        "3600",
+      ),
     };
   }, [base]);
 
@@ -93,6 +120,13 @@ export function TransportSection({ open, onOpenChange }: TransportSectionProps) 
       values.max_reconnect_attempts,
     ),
     "transport.connect_timeout_ms": numOrString(values.connect_timeout_ms),
+    "transport.peer_cleanup.enabled": values.peer_cleanup_enabled,
+    "transport.peer_cleanup.max_unreachable_lifetime_s": numOrString(
+      values.peer_cleanup_max_unreachable_lifetime_s,
+    ),
+    "transport.peer_cleanup.cleanup_interval_s": numOrString(
+      values.peer_cleanup_interval_s,
+    ),
   });
 
   const { state, save, fieldErrors, sectionBannerError } = useSectionSave(
@@ -244,6 +278,19 @@ export function TransportSection({ open, onOpenChange }: TransportSectionProps) 
                 <FormMessage />
               </FormItem>
             )}
+          />
+
+          <PeerCleanupSubsection
+            wirePrefix="transport.peer_cleanup"
+            control={form.control}
+            enabledName="peer_cleanup_enabled"
+            lifetimeName="peer_cleanup_max_unreachable_lifetime_s"
+            intervalName="peer_cleanup_interval_s"
+            copy={{
+              noun: "discovered reconnect target",
+              defaultLifetimeS: 604800,
+              defaultIntervalS: 3600,
+            }}
           />
         </div>
 

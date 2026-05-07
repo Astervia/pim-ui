@@ -21,6 +21,7 @@
 import { useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { CollapsibleCliPanel } from "@/components/settings/collapsible-cli-panel";
+import { PeerCleanupSubsection } from "@/components/settings/peer-cleanup-subsection";
 import { RawWinsBanner } from "@/components/settings/raw-wins-banner";
 import { SectionSaveFooter } from "@/components/settings/section-save-footer";
 import { WireNameTooltip } from "@/components/settings/wire-name-tooltip";
@@ -62,6 +63,10 @@ interface BluetoothValues {
   bluetoothctl_timeout_s: string;
   discoverable_timeout_s: string;
   startup_timeout_ms: string;
+  // [bluetooth.peer_cleanup]
+  peer_cleanup_enabled: boolean;
+  peer_cleanup_max_unreachable_lifetime_s: string;
+  peer_cleanup_interval_s: string;
 }
 
 export interface BluetoothSectionProps {
@@ -102,6 +107,10 @@ const FIELD_KEY_MAP = {
   bluetoothctl_timeout_s: "bluetooth.bluetoothctl_timeout_s",
   discoverable_timeout_s: "bluetooth.discoverable_timeout_s",
   startup_timeout_ms: "bluetooth.startup_timeout_ms",
+  peer_cleanup_enabled: "bluetooth.peer_cleanup.enabled",
+  peer_cleanup_max_unreachable_lifetime_s:
+    "bluetooth.peer_cleanup.max_unreachable_lifetime_s",
+  peer_cleanup_interval_s: "bluetooth.peer_cleanup.cleanup_interval_s",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -146,6 +155,18 @@ export function BluetoothSection({ open, onOpenChange }: BluetoothSectionProps) 
         getPath(b, "bluetooth.discoverable_timeout_s"),
       ),
       startup_timeout_ms: asString(getPath(b, "bluetooth.startup_timeout_ms")),
+      peer_cleanup_enabled: asBool(
+        getPath(b, "bluetooth.peer_cleanup.enabled"),
+        true,
+      ),
+      peer_cleanup_max_unreachable_lifetime_s: asString(
+        getPath(b, "bluetooth.peer_cleanup.max_unreachable_lifetime_s"),
+        "7200",
+      ),
+      peer_cleanup_interval_s: asString(
+        getPath(b, "bluetooth.peer_cleanup.cleanup_interval_s"),
+        "3600",
+      ),
     };
   }, [base]);
 
@@ -186,6 +207,13 @@ export function BluetoothSection({ open, onOpenChange }: BluetoothSectionProps) 
         values.discoverable_timeout_s,
       ),
       "bluetooth.startup_timeout_ms": numOrString(values.startup_timeout_ms),
+      "bluetooth.peer_cleanup.enabled": values.peer_cleanup_enabled,
+      "bluetooth.peer_cleanup.max_unreachable_lifetime_s": numOrString(
+        values.peer_cleanup_max_unreachable_lifetime_s,
+      ),
+      "bluetooth.peer_cleanup.cleanup_interval_s": numOrString(
+        values.peer_cleanup_interval_s,
+      ),
     };
     if (values.dhcp_range.trim() !== "") {
       payload["bluetooth.dhcp_range"] = values.dhcp_range;
@@ -869,6 +897,19 @@ export function BluetoothSection({ open, onOpenChange }: BluetoothSectionProps) 
               )}
             />
           </fieldset>
+
+          <PeerCleanupSubsection
+            wirePrefix="bluetooth.peer_cleanup"
+            control={form.control}
+            enabledName="peer_cleanup_enabled"
+            lifetimeName="peer_cleanup_max_unreachable_lifetime_s"
+            intervalName="peer_cleanup_interval_s"
+            copy={{
+              noun: "BlueZ pairing",
+              defaultLifetimeS: 7200,
+              defaultIntervalS: 3600,
+            }}
+          />
         </div>
 
         <SectionSaveFooter
