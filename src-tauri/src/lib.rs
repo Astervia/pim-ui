@@ -4,10 +4,13 @@
 mod bluetooth_rfcomm;
 mod daemon;
 mod rpc;
+#[cfg(desktop)]
 mod tray;
 
 use std::sync::Arc;
+#[cfg(desktop)]
 use tauri::image::Image;
+#[cfg(desktop)]
 use tauri::tray::TrayIconBuilder;
 use tauri::{Listener, Manager, RunEvent, WindowEvent};
 
@@ -31,6 +34,21 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_shell::init())
             .plugin(tauri_plugin_positioner::init());
+    }
+    // Android Phase B: empty Rust shells whose only purpose is to
+    // register a `pim-vpn` / `pim-bluetooth` / `pim-wifi-p2p` plugin
+    // namespace at runtime. ACL manifests for these are declared as
+    // inlined plugins in `build.rs`; command dispatch happens entirely
+    // on the Kotlin side via `pluginManager.load(...)` in
+    // `MainActivity.onWebViewCreate`.
+    #[cfg(target_os = "android")]
+    {
+        builder = builder
+            .plugin(tauri::plugin::Builder::<tauri::Wry>::new("pim-vpn").build())
+            .plugin(tauri::plugin::Builder::<tauri::Wry>::new("pim-bluetooth").build())
+            .plugin(
+                tauri::plugin::Builder::<tauri::Wry>::new("pim-wifi-p2p").build(),
+            );
     }
     builder
         .manage(daemon::DaemonConnection::new())
@@ -89,6 +107,33 @@ pub fn run() {
             log::info!(
                 "pim-ui starting — daemon not yet spawned (awaiting daemon_start from UI)"
             );
+
+            #[cfg(target_os = "android")]
+            {
+                if let Ok(data_dir) = app.path().app_data_dir() {
+                    let _ = std::fs::create_dir_all(&data_dir);
+                    if std::env::var_os("PIM_DATA_DIR").is_none() {
+                        std::env::set_var("PIM_DATA_DIR", &data_dir);
+                    }
+                    if std::env::var_os("PIM_CONFIG_PATH").is_none() {
+                        std::env::set_var(
+                            "PIM_CONFIG_PATH",
+                            data_dir.join("pim.toml"),
+                        );
+                    }
+                    if std::env::var_os("PIM_RPC_SOCKET").is_none() {
+                        std::env::set_var(
+                            "PIM_RPC_SOCKET",
+                            data_dir.join("pim.sock"),
+                        );
+                    }
+                    log::info!(
+                        target: "pim-android",
+                        "android data dir resolved to {}",
+                        data_dir.display()
+                    );
+                }
+            }
 
             // Phase 7 spike: register BT RFCOMM state and auto-spawn the
             // Swift sidecar so the Peers panel can show paired BT devices

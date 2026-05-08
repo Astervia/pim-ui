@@ -191,7 +191,23 @@ impl Sidecar {
                 .spawn_linux_privileged(app, on_crash_on_boot, on_post_auth)
                 .await;
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "android")]
+        {
+            // Android: the daemon runs in-process inside `PimVpnService`
+            // (Foreground Service) via `PimDaemon.nativeStart` from
+            // Kotlin. Tauri Rust does not spawn anything — just arms the
+            // handshake watchdog and lets `connect_loop` reach the socket
+            // once the service is up. The mobile UI must invoke
+            // `plugin:pim-vpn|start` separately to bring the service up.
+            let _ = (app, on_crash_on_boot);
+            log::info!(
+                target: "pim-daemon",
+                "android sidecar.spawn is a no-op — daemon launches via PimVpnService"
+            );
+            on_post_auth();
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
         {
             self.spawn_default(app, on_crash_on_boot, on_post_auth)
                 .await

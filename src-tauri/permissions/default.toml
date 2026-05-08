@@ -1,0 +1,114 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Top-level Tauri commands wired in `lib.rs::generate_handler!`. Inlined Phase B Android plugins (pim-vpn/pim-bluetooth/pim-wifi-p2p) declare their own permissions in build.rs."
+permissions = [
+  "allow-daemon-call",
+  "allow-daemon-subscribe",
+  "allow-daemon-unsubscribe",
+  "allow-daemon-start",
+  "allow-daemon-stop",
+  "allow-daemon-attach-if-running",
+  "allow-daemon-last-error",
+  "allow-bootstrap-config",
+  "allow-config-exists",
+  "allow-save-text-file",
+  "allow-reveal-in-file-manager",
+  "allow-read-pim-config-text",
+  "allow-write-pim-config-text",
+  "allow-config-validate",
+  "allow-get-config-path",
+  "allow-set-config-path-override",
+  "allow-clear-config-path-override",
+  "allow-bt-nap-preflight",
+]
+
+[[permission]]
+identifier = "allow-daemon-call"
+description = "Forward a JSON-RPC method through the daemon connection."
+commands.allow = ["daemon_call"]
+
+[[permission]]
+identifier = "allow-daemon-subscribe"
+description = "Subscribe to a daemon-side event stream."
+commands.allow = ["daemon_subscribe"]
+
+[[permission]]
+identifier = "allow-daemon-unsubscribe"
+description = "Unsubscribe a previously registered subscription."
+commands.allow = ["daemon_unsubscribe"]
+
+[[permission]]
+identifier = "allow-daemon-start"
+description = "Bring the daemon up (no-op spawn on Android; the foreground service launches it)."
+commands.allow = ["daemon_start"]
+
+[[permission]]
+identifier = "allow-daemon-stop"
+description = "Tear the daemon down."
+commands.allow = ["daemon_stop"]
+
+[[permission]]
+identifier = "allow-daemon-attach-if-running"
+description = "Probe the daemon socket and attach without spawning."
+commands.allow = ["daemon_attach_if_running"]
+
+[[permission]]
+identifier = "allow-daemon-last-error"
+description = "Read the most recent daemon error payload."
+commands.allow = ["daemon_last_error"]
+
+[[permission]]
+identifier = "allow-bootstrap-config"
+description = "Atomically write a sane-default pim.toml on first run."
+commands.allow = ["bootstrap_config"]
+
+[[permission]]
+identifier = "allow-config-exists"
+description = "Stat-check the resolved pim.toml path."
+commands.allow = ["config_exists"]
+
+[[permission]]
+identifier = "allow-save-text-file"
+description = "Write a text payload to a user-picked path (Logs export)."
+commands.allow = ["save_text_file"]
+
+[[permission]]
+identifier = "allow-reveal-in-file-manager"
+description = "Reveal a path in the OS file manager (desktop only at runtime)."
+commands.allow = ["reveal_in_file_manager"]
+
+[[permission]]
+identifier = "allow-read-pim-config-text"
+description = "Read the user-scope pim.toml as text (Settings tab)."
+commands.allow = ["read_pim_config_text"]
+
+[[permission]]
+identifier = "allow-write-pim-config-text"
+description = "Atomic write of pim.toml from the Settings tab."
+commands.allow = ["write_pim_config_text"]
+
+[[permission]]
+identifier = "allow-config-validate"
+description = "Schema-validate edited TOML against pim_core::Config."
+commands.allow = ["config_validate"]
+
+[[permission]]
+identifier = "allow-get-config-path"
+description = "Return the resolved pim.toml path + override (if set)."
+commands.allow = ["get_config_path"]
+
+[[permission]]
+identifier = "allow-set-config-path-override"
+description = "Persist a user-chosen pim.toml override path."
+commands.allow = ["set_config_path_override"]
+
+[[permission]]
+identifier = "allow-clear-config-path-override"
+description = "Drop the user-chosen override file."
+commands.allow = ["clear_config_path_override"]
+
+[[permission]]
+identifier = "allow-bt-nap-preflight"
+description = "Linux-only BT NAP preflight RPC; honest 'unsupported' answer elsewhere."
+commands.allow = ["bt_nap_preflight"]

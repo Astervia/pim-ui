@@ -103,7 +103,15 @@ export function MobilePermissionFlow({ onComplete }: Props) {
   const next = () => setStepIdx((n) => n + 1);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background p-6">
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-background p-6"
+      style={{
+        paddingTop: "max(env(safe-area-inset-top), 1.5rem)",
+        paddingBottom: "max(env(safe-area-inset-bottom), 1.5rem)",
+        paddingLeft: "max(env(safe-area-inset-left), 1.5rem)",
+        paddingRight: "max(env(safe-area-inset-right), 1.5rem)",
+      }}
+    >
       <div className="flex flex-1 flex-col justify-center gap-6 max-w-md mx-auto">
         <div className="text-xs uppercase tracking-wider text-muted-foreground">
           step {stepIdx + 1} of {ORDER.length}
