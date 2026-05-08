@@ -1,3 +1,25 @@
 fn main() {
-    tauri_build::build()
+    use tauri_build::{Attributes, DefaultPermissionRule, InlinedPlugin};
+
+    let attrs = Attributes::new()
+        .plugin(
+            "pim-vpn",
+            InlinedPlugin::new()
+                .commands(&["requestPermission", "start", "stop"])
+                .default_permission(DefaultPermissionRule::AllowAllCommands),
+        )
+        .plugin(
+            "pim-bluetooth",
+            InlinedPlugin::new()
+                .commands(&["listBondedDevices", "listenIncoming", "connect", "stopAll"])
+                .default_permission(DefaultPermissionRule::AllowAllCommands),
+        )
+        .plugin(
+            "pim-wifi-p2p",
+            InlinedPlugin::new()
+                .commands(&["start", "stop"])
+                .default_permission(DefaultPermissionRule::AllowAllCommands),
+        );
+
+    tauri_build::try_build(attrs).expect("failed to run tauri-build");
 }

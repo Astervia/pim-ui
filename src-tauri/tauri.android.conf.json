@@ -1,6 +1,5 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "_comment": "Android-specific overrides on top of tauri.conf.json. Tauri merges this when building for android. The two big diffs from desktop: (1) no externalBin — `pim-daemon` is linked as a cdylib via cargo-ndk and dropped into jniLibs; (2) bundle.android.minSdkVersion = 26 because Wi-Fi P2P + tracing-android both require api 26+, and our foreground-service notification path uses NotificationCompat which is only consistent there.",
   "bundle": {
     "externalBin": [],
     "android": {

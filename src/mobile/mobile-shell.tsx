@@ -28,7 +28,15 @@ import { MobileTabs } from "./mobile-tabs";
 
 export function MobileShell() {
   return (
-    <div className="flex h-dvh w-screen flex-col bg-background text-foreground">
+    <div
+      className="flex h-dvh w-screen flex-col bg-background text-foreground"
+      style={{
+        paddingTop: "env(safe-area-inset-top)",
+        paddingLeft: "env(safe-area-inset-left)",
+        paddingRight: "env(safe-area-inset-right)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+      }}
+    >
       <main
         className="flex-1 min-h-0 overflow-y-auto px-4 py-3"
         aria-label="content"

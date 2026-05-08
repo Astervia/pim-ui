@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Mobile-only capability — grants the app's `default` permission set (all top-level Tauri commands + Phase B Android plugin commands) plus Tauri core + log + notification + dialog plugin defaults.",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": [
+    "default",
+    "core:default",
+    "log:default",
+    "notification:default",
+    "dialog:default",
+    "pim-vpn:default",
+    "pim-bluetooth:default",
+    "pim-wifi-p2p:default"
+  ]
+}

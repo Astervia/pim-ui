@@ -163,16 +163,67 @@ export async function unsubscribeDaemon(
  * Request Rust to spawn the sidecar. Resolves when the daemon
  * completes `rpc.hello` and transitions to `running`; rejects with an
  * `RpcError` on spawn failure, handshake failure, or version mismatch.
+ *
+ * On android the daemon runs in-process inside `PimVpnService`. We:
+ *   1. Trigger the Android system VPN consent dialog
+ *      (`VpnService.prepare()`) via the `pim-vpn` plugin. If the user
+ *      already granted consent the plugin resolves `true` synchronously;
+ *      otherwise the system dialog appears and the call resolves with
+ *      the user's choice.
+ *   2. Launch the foreground `PimVpnService` (which then calls
+ *      `PimDaemon.nativeStart`).
+ *   3. Forward `daemon_start` to the Rust side, which on Android is a
+ *      no-op spawn that just arms the watchdog and lets `connect_loop`
+ *      reach the socket the service has bound.
  */
 export async function startDaemon(): Promise<void> {
+  if (typeof navigator !== "undefined" &&
+      navigator.userAgent.toLowerCase().includes("android")) {
+    const granted = await invoke<boolean>("plugin:pim-vpn|requestPermission");
+    if (!granted) {
+      throw new Error("VPN consent not granted — cannot start mesh.");
+    }
+    const { path: configPath } = await invoke<{ exists: boolean; path: string }>(
+      CMD.configExists,
+    );
+    await invoke<void>("plugin:pim-vpn|start", { configPath });
+
+    // Best-effort: fire up BT RFCOMM accept loop and dial out to any
+    // paired peer whose name starts with `PIM-`. Fan-out is non-fatal —
+    // each invoke is wrapped so a missing permission doesn't abort
+    // daemon-start. Same shape for Wi-Fi P2P discovery.
+    void invoke("plugin:pim-bluetooth|listenIncoming").catch(() => {});
+    invoke<Array<{ address: string; name: string }>>(
+      "plugin:pim-bluetooth|listBondedDevices",
+    )
+      .then((devices) => {
+        for (const d of devices) {
+          if (d.name?.startsWith("PIM-")) {
+            void invoke("plugin:pim-bluetooth|connect", { address: d.address })
+              .catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
+    void invoke("plugin:pim-wifi-p2p|start").catch(() => {});
+  }
   return invoke(CMD.startDaemon);
 }
 
 /**
  * Request Rust to kill the sidecar. Resolves when the child process
  * has exited and the Unix socket is removed.
+ *
+ * On Android we also tear down the BT and Wi-Fi P2P plugin state so
+ * the next start gets a fresh accept loop / discovery cycle.
  */
 export async function stopDaemon(): Promise<void> {
+  if (typeof navigator !== "undefined" &&
+      navigator.userAgent.toLowerCase().includes("android")) {
+    void invoke("plugin:pim-bluetooth|stopAll").catch(() => {});
+    void invoke("plugin:pim-wifi-p2p|stop").catch(() => {});
+    void invoke("plugin:pim-vpn|stop").catch(() => {});
+  }
   return invoke(CMD.stopDaemon);
 }
 
