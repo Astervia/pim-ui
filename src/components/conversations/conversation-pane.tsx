@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { formatErrorMessage } from "@/lib/conversations/format";
 import { useMessageHistory } from "@/hooks/use-message-history";
 import { usePeers } from "@/hooks/use-peers";
 import { Composer } from "./composer";
@@ -115,7 +116,7 @@ export function ConversationPane({
         injectOptimisticSend({
           ...optimistic,
           status: "failed",
-          failure_reason: String(e),
+          failure_reason: formatErrorMessage(e),
         });
         throw e;
       }

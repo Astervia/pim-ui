@@ -71,3 +71,32 @@ export function truncatePreview(s: string | null | undefined, max = 48): string 
   if (collapsed.length <= max) return collapsed;
   return `${collapsed.slice(0, max - 1)}…`;
 }
+
+/**
+ * Coerce an unknown thrown value into a short human-readable string.
+ * Prefers `RpcError.message` / `Error.message` / plain string; never
+ * lets `String({})` collapse to `"[object Object]"`. Used for the
+ * inline `failure_reason` slot on optimistic-failed messages.
+ */
+export function formatErrorMessage(e: unknown): string {
+  if (e === null || e === undefined) return "unknown error";
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && "message" in e) {
+    const m = (e as { message: unknown }).message;
+    if (typeof m === "string" && m.length > 0) return m;
+    if (m !== undefined && m !== null) return String(m);
+  }
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
+}
+
+/** Collapse whitespace and clip to `max` chars with a trailing ellipsis. */
+export function truncateErrorMessage(s: string, max = 40): string {
+  const oneLine = s.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= max) return oneLine;
+  return `${oneLine.slice(0, max - 1)}…`;
+}

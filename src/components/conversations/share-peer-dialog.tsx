@@ -33,6 +33,7 @@ import { usePeers } from "@/hooks/use-peers";
 import { useConversations } from "@/hooks/use-conversations";
 import { refreshConversations } from "@/hooks/use-conversations";
 import { buildIdentityCardText } from "@/lib/conversations/identity-card";
+import { formatErrorMessage } from "@/lib/conversations/format";
 import { injectOptimisticSend } from "@/hooks/use-message-history";
 import type {
   ConversationSummary,
@@ -159,12 +160,13 @@ export function SharePeerDialog({
       setSelectedNodeId(null);
       onOpenChange(false);
     } catch (e) {
+      const reason = formatErrorMessage(e);
       injectOptimisticSend({
         ...optimistic,
         status: "failed",
-        failure_reason: String(e),
+        failure_reason: reason,
       });
-      setError(e instanceof Error ? e.message : String(e));
+      setError(reason);
       setSending(false);
     }
   }, [selected, recipient.peer_node_id, onOpenChange]);
