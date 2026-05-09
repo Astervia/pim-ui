@@ -13,13 +13,13 @@
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { toast } from "sonner";
 import { CliPanel } from "@/components/brand/cli-panel";
+import { LiveDuration } from "@/components/brand/live-duration";
 import { ScreenContainer } from "@/components/shell/screen-container";
 import { Button } from "@/components/ui/button";
 import { useActiveScreen } from "@/hooks/use-active-screen";
 import { useDaemonState } from "@/hooks/use-daemon-state";
 import { useStatus } from "@/hooks/use-status";
 import { useSettingsConfig } from "@/hooks/use-settings-config";
-import { formatDuration } from "@/lib/format";
 import { KEYBOARD_SHORTCUTS } from "@/lib/copy";
 import { cn } from "@/lib/utils";
 
@@ -105,8 +105,15 @@ export function AboutScreen() {
     typeof daemonRaw === "string" && daemonRaw.length > 0
       ? stripDaemonPrefix(daemonRaw)
       : "—";
-  const uptime =
-    status === null ? "—" : formatDuration(status.uptime_s);
+  // status.started_at is the daemon's process-start ISO timestamp.
+  // Anchor LiveDuration on that so the "uptime" cell ticks smoothly
+  // between RPC polls (otherwise it only refreshes on the 1s status
+  // refetch and loses ~half a second of accuracy on each render).
+  const uptimeSince = (() => {
+    if (status === null) return null;
+    const ms = Date.parse(status.started_at);
+    return Number.isFinite(ms) ? ms : null;
+  })();
 
   const onCopyPath = async (): Promise<void> => {
     if (sourcePath === "") return;
@@ -147,7 +154,7 @@ export function AboutScreen() {
         <dl className="flex flex-col gap-2">
           <Kv label="ui" value={`pim-ui ${uiVersion}`} emphasis="primary" />
           <Kv label="daemon" value={`pim-daemon ${daemonVersion}`} />
-          <Kv label="uptime" value={uptime} />
+          <Kv label="uptime" value={<LiveDuration since={uptimeSince} />} />
           {typeof buildHash === "string" && buildHash.length > 0 ? (
             <Kv label="build" value={buildHash} />
           ) : null}

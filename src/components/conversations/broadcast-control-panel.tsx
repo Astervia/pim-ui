@@ -18,7 +18,7 @@
  * across page reloads.
  */
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useBroadcast } from "@/hooks/use-broadcast";
 import { formatTimeOfDay } from "@/lib/conversations/format";
@@ -66,6 +66,20 @@ export function BroadcastControlPanel() {
   const [busy, setBusy] = useState<"now" | "interval" | "watch" | "min" | null>(
     null,
   );
+  const [nowFeedback, setNowFeedback] = useState<
+    | { kind: "ok"; recipients: number; sentAtMs: number }
+    | { kind: "err"; message: string }
+    | null
+  >(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const onDeleteAll = useCallback(async () => {
     setDeleteAllBusy(true);
@@ -126,12 +140,29 @@ export function BroadcastControlPanel() {
 
   const onBroadcastNow = useCallback(async () => {
     setBusy("now");
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setNowFeedback(null);
     try {
-      await now();
-    } catch {
-      /* ignore */
+      const r = await now();
+      setNowFeedback({
+        kind: "ok",
+        recipients: r.recipients,
+        sentAtMs: r.sent_at_ms,
+      });
+    } catch (e) {
+      setNowFeedback({
+        kind: "err",
+        message: e instanceof Error ? e.message : String(e),
+      });
     } finally {
       setBusy(null);
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setNowFeedback(null);
+        feedbackTimerRef.current = null;
+      }, 8000);
     }
   }, [now]);
 
@@ -207,6 +238,12 @@ export function BroadcastControlPanel() {
               <span className="ml-auto text-text-secondary">{lastSummary}</span>
             ) : null}
           </Row>
+
+          {nowFeedback !== null ? (
+            <Row label="">
+              <BroadcastNowFeedback feedback={nowFeedback} />
+            </Row>
+          ) : null}
 
           <Row label="inbound">
             <label className="flex items-center gap-1.5 cursor-pointer select-none">
@@ -346,6 +383,41 @@ function ActionButton({ label, onClick, disabled }: ActionButtonProps) {
       [ {label} ]
     </button>
   );
+}
+
+type NowFeedback =
+  | { kind: "ok"; recipients: number; sentAtMs: number }
+  | { kind: "err"; message: string };
+
+function BroadcastNowFeedback({ feedback }: { feedback: NowFeedback }) {
+  if (feedback.kind === "err") {
+    return (
+      <span className="text-destructive break-all" role="status" aria-live="polite">
+        ✗ broadcast failed: {feedback.message}
+      </span>
+    );
+  }
+  const time = formatHms(feedback.sentAtMs);
+  if (feedback.recipients === 0) {
+    return (
+      <span className="text-text-secondary" role="status" aria-live="polite">
+        ! no reachable peers · {time} · cycle ran but the routing table is
+        empty
+      </span>
+    );
+  }
+  const peerWord = feedback.recipients === 1 ? "peer" : "peers";
+  return (
+    <span className="text-primary" role="status" aria-live="polite">
+      ✓ sent to {feedback.recipients} {peerWord} · {time}
+    </span>
+  );
+}
+
+function formatHms(timestampMs: number): string {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  const d = new Date(timestampMs);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 interface SegmentedPickerProps {

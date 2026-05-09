@@ -56,6 +56,8 @@ const _snapshotExtended: DaemonSnapshot = {
   subscriptionError: null as
     | { stream: RpcEventName; error: RpcError }
     | null,
+  peerFirstSeenAt: {},
+  discoveredFirstSeenAt: {},
 };
 void _snapshotExtended;
 

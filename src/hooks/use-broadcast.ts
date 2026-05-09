@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { callDaemon } from "@/lib/rpc";
 import type {
   BroadcastState,
+  PeersBroadcastIdentityNowResult,
   PeersSetBroadcastConfigParams,
 } from "@/lib/rpc-types";
 
@@ -24,8 +25,8 @@ export interface UseBroadcastResult {
   loading: boolean;
   /** Last error (RPC failure, etc.). Cleared on the next successful fetch. */
   error: string | null;
-  /** Fire one immediate broadcast cycle; returns recipient count. */
-  now: () => Promise<number>;
+  /** Fire one immediate broadcast cycle; returns the cycle outcome. */
+  now: () => Promise<PeersBroadcastIdentityNowResult>;
   /** Apply a partial config update; resolves with the new state. */
   update: (patch: PeersSetBroadcastConfigParams) => Promise<BroadcastState>;
   /** Force a re-fetch (used after the user opens the panel). */
@@ -64,11 +65,12 @@ export function useBroadcast(): UseBroadcastResult {
     };
   }, [refresh]);
 
-  const now = useCallback(async (): Promise<number> => {
-    const r = await callDaemon("peers.broadcast_identity_now", null);
-    void refresh();
-    return r.recipients;
-  }, [refresh]);
+  const now =
+    useCallback(async (): Promise<PeersBroadcastIdentityNowResult> => {
+      const r = await callDaemon("peers.broadcast_identity_now", null);
+      void refresh();
+      return r;
+    }, [refresh]);
 
   const update = useCallback(
     async (patch: PeersSetBroadcastConfigParams): Promise<BroadcastState> => {

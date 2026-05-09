@@ -149,6 +149,40 @@ const POLL_INTERVAL_MS = 1000;
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 let pollInFlight = false;
 
+/** Stable key for a discovered entry's first-seen anchor. */
+function discoveredKey(d: PeerDiscovered): string {
+  return `${d.address}|${d.mechanism}`;
+}
+
+/**
+ * Reconcile a `${id} → first-seen-at-ms` map against the set of ids
+ * currently present. Drops entries that have left, preserves anchors for
+ * entries that are still present, and stamps new entries with `now`. The
+ * result is referentially distinct from `prev` only when something
+ * actually changed — callers can use that to skip churning React state.
+ */
+function reconcileFirstSeen(
+  prev: Record<string, number>,
+  keys: readonly string[],
+  now: number,
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  let changed = false;
+  for (const k of keys) {
+    const existing = prev[k];
+    if (existing === undefined) {
+      next[k] = now;
+      changed = true;
+    } else {
+      next[k] = existing;
+    }
+  }
+  if (changed === false && Object.keys(prev).length === keys.length) {
+    return prev;
+  }
+  return next;
+}
+
 async function pollSnapshot(): Promise<void> {
   if (pollInFlight === true) return;
   if (snapshot.state !== "running") return;
@@ -158,11 +192,22 @@ async function pollSnapshot(): Promise<void> {
       callDaemon("status", null),
       callDaemon("peers.discovered", null),
     ]);
+    const now = Date.now();
     setSnapshot({
       ...snapshot,
       status,
       discovered,
       peerCount: status.peers.filter((p) => p.state === "active").length,
+      peerFirstSeenAt: reconcileFirstSeen(
+        snapshot.peerFirstSeenAt,
+        status.peers.map((p) => p.node_id),
+        now,
+      ),
+      discoveredFirstSeenAt: reconcileFirstSeen(
+        snapshot.discoveredFirstSeenAt,
+        discovered.map(discoveredKey),
+        now,
+      ),
     });
   } catch (e) {
     // Failure leaves the existing snapshot intact (D-30 honest last-state).
@@ -325,7 +370,17 @@ function handlePeersEvent(evt: PeerEvent): void {
     } else {
       nextDiscovered = [...current, peer];
     }
-    setSnapshot({ ...snapshot, discovered: nextDiscovered });
+    const key = discoveredKey(peer);
+    const priorMap = snapshot.discoveredFirstSeenAt;
+    const nextMap =
+      priorMap[key] === undefined
+        ? { ...priorMap, [key]: Date.now() }
+        : priorMap;
+    setSnapshot({
+      ...snapshot,
+      discovered: nextDiscovered,
+      discoveredFirstSeenAt: nextMap,
+    });
     return;
   }
 
@@ -342,8 +397,13 @@ function handlePeersEvent(evt: PeerEvent): void {
   if (!current) return; // seed hasn't landed; defer to next seed cycle
   const existing = current.peers;
   let nextPeers: PeerSummary[];
+  let nextFirstSeen = snapshot.peerFirstSeenAt;
   if (evt.kind === "disconnected") {
     nextPeers = existing.filter((p) => p.node_id !== peer.node_id);
+    if (nextFirstSeen[peer.node_id] !== undefined) {
+      nextFirstSeen = { ...nextFirstSeen };
+      delete nextFirstSeen[peer.node_id];
+    }
   } else {
     // connected | state_changed — replace-by-id, append if not present.
     const idx = existing.findIndex((p) => p.node_id === peer.node_id);
@@ -353,10 +413,18 @@ function handlePeersEvent(evt: PeerEvent): void {
     } else {
       nextPeers = [...existing, peer];
     }
+    if (nextFirstSeen[peer.node_id] === undefined) {
+      nextFirstSeen = { ...nextFirstSeen, [peer.node_id]: Date.now() };
+    }
   }
   const nextStatus: Status = { ...current, peers: nextPeers };
   const nextPeerCount = nextPeers.filter((p) => p.state === "active").length;
-  setSnapshot({ ...snapshot, status: nextStatus, peerCount: nextPeerCount });
+  setSnapshot({
+    ...snapshot,
+    status: nextStatus,
+    peerCount: nextPeerCount,
+    peerFirstSeenAt: nextFirstSeen,
+  });
 }
 
 /**
@@ -373,11 +441,22 @@ async function seedAndSubscribe(): Promise<void> {
       callDaemon("status", null),
       callDaemon("peers.discovered", null),
     ]);
+    const now = Date.now();
     setSnapshot({
       ...snapshot,
       status,
       discovered,
       peerCount: status.peers.filter((p) => p.state === "active").length,
+      peerFirstSeenAt: reconcileFirstSeen(
+        snapshot.peerFirstSeenAt,
+        status.peers.map((p) => p.node_id),
+        now,
+      ),
+      discoveredFirstSeenAt: reconcileFirstSeen(
+        snapshot.discoveredFirstSeenAt,
+        discovered.map(discoveredKey),
+        now,
+      ),
     });
   } catch (e) {
     // Seed failure does not clear existing last-known state (D-30 honest
@@ -668,11 +747,22 @@ const STABLE_ACTIONS: DaemonActions = {
         callDaemon("status", null),
         callDaemon("peers.discovered", null),
       ]);
+      const now = Date.now();
       setSnapshot({
         ...snapshot,
         status,
         discovered,
         peerCount: status.peers.filter((p) => p.state === "active").length,
+        peerFirstSeenAt: reconcileFirstSeen(
+          snapshot.peerFirstSeenAt,
+          status.peers.map((p) => p.node_id),
+          now,
+        ),
+        discoveredFirstSeenAt: reconcileFirstSeen(
+          snapshot.discoveredFirstSeenAt,
+          discovered.map(discoveredKey),
+          now,
+        ),
       });
     } catch (e) {
       // Reseed failure does not clear existing last-known state. The user

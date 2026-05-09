@@ -30,6 +30,7 @@
 
 import type { Status } from "@/lib/rpc-types";
 import { CliPanel } from "@/components/brand/cli-panel";
+import { LiveDuration } from "@/components/brand/live-duration";
 import { ScanLoader } from "@/components/brand/scan-loader";
 import { StatusIndicator } from "@/components/brand/status-indicator";
 import { DaemonToggle } from "@/components/brand/daemon-toggle";
@@ -40,6 +41,17 @@ import {
 import { formatDuration } from "@/lib/format";
 import { useActiveScreen } from "@/hooks/use-active-screen";
 import { cn } from "@/lib/utils";
+
+/**
+ * Parse `Status.started_at` (ISO-8601) into wall-clock ms. NaN/invalid
+ * inputs collapse to `null` so the LiveDuration falls back to its
+ * placeholder rather than ticking from epoch.
+ */
+function parseStartedAt(iso: string | null | undefined): number | null {
+  if (typeof iso !== "string" || iso.length === 0) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 /**
  * Build the topology hop list from the daemon snapshot. The selected
@@ -163,7 +175,7 @@ export function IdentityPanel({
           {ifaceUp === true ? "up" : "down"}
         </span>
         <span className="text-text-secondary"> · </span>
-        {formatDuration(status.uptime_s)}
+        <LiveDuration since={parseStartedAt(status.started_at)} />
         {ifaceUp === false && (
           <>
             <span className="text-text-secondary"> · </span>

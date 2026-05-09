@@ -23,7 +23,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { KvRow } from "@/components/peers/kv-row";
-import { formatDuration } from "@/lib/format";
+import { LiveDuration } from "@/components/brand/live-duration";
+import { useDaemonState } from "@/hooks/use-daemon-state";
 import { buildIdentityCardText } from "@/lib/conversations/identity-card";
 import type { ConversationSummary, PeerSummary } from "@/lib/rpc-types";
 
@@ -63,11 +64,11 @@ export function PeerIdentityCard({
     void navigator.clipboard.writeText(card).catch(() => {});
   }, [card]);
 
+  const aliveSince =
+    useDaemonState().snapshot.peerFirstSeenAt[peer?.node_id ?? ""] ?? null;
   const displayName = peer?.label ?? conversation.name;
   const meshIpValue = peer === null ? "—" : peer.mesh_ip;
   const hopsValue = peer === null ? "—" : String(peer.route_hops);
-  const lastSeenValue =
-    peer === null ? "—" : `${formatDuration(peer.last_seen_s)} ago`;
   const transportValue = peer === null ? "—" : peer.transport;
   const x25519Value =
     peer?.x25519_pubkey ?? conversation.x25519_pubkey ?? null;
@@ -99,7 +100,12 @@ export function PeerIdentityCard({
           />
           <KvRow label="hops" value={hopsValue} />
           <KvRow label="transport" value={transportValue} />
-          <KvRow label="last_seen" value={lastSeenValue} />
+          <KvRow
+            label="alive_for"
+            value={
+              peer === null ? "—" : <LiveDuration since={aliveSince} />
+            }
+          />
           {x25519Value !== null ? (
             <KvRow
               label="x25519"

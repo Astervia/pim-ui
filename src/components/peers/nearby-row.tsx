@@ -19,6 +19,8 @@
 
 import type { PeerDiscovered } from "@/lib/rpc-types";
 import { Button } from "@/components/ui/button";
+import { LiveDuration } from "@/components/brand/live-duration";
+import { useDaemonState } from "@/hooks/use-daemon-state";
 import { formatShortId } from "@/lib/format";
 
 export interface NearbyRowProps {
@@ -28,6 +30,9 @@ export interface NearbyRowProps {
 }
 
 export function NearbyRow({ discovered, onPair }: NearbyRowProps) {
+  const firstSeenKey = `${discovered.address}|${discovered.mechanism}`;
+  const firstSeenAt =
+    useDaemonState().snapshot.discoveredFirstSeenAt[firstSeenKey] ?? null;
   const label =
     discovered.label_announced === null
       ? "anonymous"
@@ -46,8 +51,10 @@ export function NearbyRow({ discovered, onPair }: NearbyRowProps) {
       <span>{label}</span>
       <span className="text-text-secondary">{shortId}</span>
       <span className="text-text-secondary">via {discovered.mechanism}</span>
-      <span className="text-text-secondary">
-        first seen {discovered.first_seen_s}s ago
+      <span className="text-text-secondary inline-flex items-baseline gap-1">
+        <span>first seen</span>
+        <LiveDuration since={firstSeenAt} />
+        <span>ago</span>
       </span>
       {isAnonymous === true ? (
         // D-20: anonymous rows render NO Pair affordance.

@@ -34,6 +34,8 @@
 import type { PeerSummary } from "@/lib/rpc-types";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import { StatusIndicator } from "@/components/brand/status-indicator";
+import { LiveDuration } from "@/components/brand/live-duration";
+import { useDaemonState } from "@/hooks/use-daemon-state";
 import { HANDSHAKE_FAIL_SUBLINE, SECURITY_DOCS_URL } from "@/lib/copy";
 import { cn } from "@/lib/utils";
 
@@ -71,10 +73,11 @@ function resolveRoute(peer: PeerSummary): string {
 }
 
 export function PeerRow({ peer, onSelect }: PeerRowProps) {
+  const aliveSince =
+    useDaemonState().snapshot.peerFirstSeenAt[peer.node_id] ?? null;
   const tag = resolveTag(peer);
   const route = resolveRoute(peer);
   const latencyText = peer.latency_ms === null ? "—" : `${peer.latency_ms}ms`;
-  const lastSeenText = `${peer.last_seen_s}s`;
 
   const handleActivate = () => {
     if (onSelect === undefined) return;
@@ -151,11 +154,19 @@ export function PeerRow({ peer, onSelect }: PeerRowProps) {
             {route}
           </span>
 
-          {/* Zone 4 — metrics, right-aligned */}
+          {/* Zone 4 — metrics, right-aligned. The right-most cell is
+              "alive X" (locally-anchored, smooth-ticking) instead of
+              the daemon's `last_seen_s` — that field is "seconds since
+              last keepalive" and visibly resets every ~10s, which reads
+              like a broken counter. The detail sheet keeps `last_seen`
+              for diagnostics. */}
           <span className="flex items-baseline gap-2 justify-end text-text-secondary tabular-nums">
             <span>{latencyText}</span>
             <span>·</span>
-            <span>{lastSeenText}</span>
+            <span className="inline-flex items-baseline gap-1">
+              <span>alive</span>
+              <LiveDuration since={aliveSince} />
+            </span>
           </span>
         </button>
 

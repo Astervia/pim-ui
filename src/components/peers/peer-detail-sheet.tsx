@@ -48,8 +48,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { StatusIndicator } from "@/components/brand/status-indicator";
+import { LiveDuration } from "@/components/brand/live-duration";
 import { KvRow } from "./kv-row";
 import { formatDuration } from "@/lib/format";
+import { useDaemonState } from "@/hooks/use-daemon-state";
 import { usePeerDetail } from "@/hooks/use-peer-detail";
 import {
   usePeerTroubleshootLog,
@@ -97,6 +99,8 @@ export function PeerDetailSheet() {
   const { selected, close } = usePeerDetail();
   const [showFull, setShowFull] = useState(false);
   const log = usePeerTroubleshootLog(selected?.node_id);
+  const aliveSince =
+    useDaemonState().snapshot.peerFirstSeenAt[selected?.node_id ?? ""] ?? null;
 
   useEffect(() => {
     setShowFull(false);
@@ -168,8 +172,9 @@ export function PeerDetailSheet() {
               </>
             )}
             <span className="text-text-secondary">·</span>
-            <span className="text-text-secondary tabular-nums">
-              {peer.last_seen_s}s ago
+            <span className="text-text-secondary tabular-nums inline-flex items-baseline gap-1">
+              <span>alive</span>
+              <LiveDuration since={aliveSince} />
             </span>
             {peer.is_gateway === true ? (
               <span className="font-mono text-[10px] uppercase tracking-wider text-primary border border-primary/60 px-1 py-px shrink-0">
@@ -193,6 +198,7 @@ export function PeerDetailSheet() {
         <Section title="routing">
           <KvRow label="hops" value={String(peer.route_hops)} />
           <KvRow label="latency" value={latencyValue} />
+          <KvRow label="alive_for" value={<LiveDuration since={aliveSince} />} />
           <KvRow label="last_seen" value={`${formatDuration(peer.last_seen_s)} ago`} />
           <KvRow label="is_gateway" value={isGatewayValue} />
         </Section>

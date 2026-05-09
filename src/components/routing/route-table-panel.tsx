@@ -29,10 +29,12 @@
  * D-30 limited mode preserved.
  */
 
+import { useMemo } from "react";
 import type { RouteEntry } from "@/lib/rpc-types";
 import { CliPanel } from "@/components/brand/cli-panel";
+import { LiveDuration } from "@/components/brand/live-duration";
 import { TeachingEmptyState } from "@/components/brand/teaching-empty-state";
-import { formatDuration, formatNodeIdEllipsis } from "@/lib/format";
+import { formatNodeIdEllipsis } from "@/lib/format";
 import { EMPTY_ROUTES_NEXT, ROUTE_TABLE_EMPTY } from "@/lib/copy";
 import { useSelectedGateway } from "@/hooks/use-routing";
 import { cn } from "@/lib/utils";
@@ -69,6 +71,19 @@ export function RouteTablePanel({
     if (aDefault === bDefault) return a.destination.localeCompare(b.destination);
     return aDefault === true ? -1 : 1;
   });
+
+  // Anchor each route's age to a wall-clock ms timestamp the moment a
+  // fresh route table arrives (the `routes` reference flips). Between
+  // refetches the anchor is stable, so <LiveDuration /> ticks smoothly
+  // — the daemon-side `age_s` only refreshes on routing-status events.
+  const ageAnchors = useMemo(() => {
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const r of routes) {
+      out[`${r.destination}|${r.via}`] = now - r.age_s * 1000;
+    }
+    return out;
+  }, [routes]);
 
   const badge = limitedMode === true
     ? { label: "STALE", variant: "muted" as const }
@@ -152,9 +167,10 @@ export function RouteTablePanel({
                 <span className="text-text-secondary tabular-nums">
                   {r.hops}
                 </span>
-                <span className="text-text-secondary tabular-nums">
-                  {formatDuration(r.age_s)}
-                </span>
+                <LiveDuration
+                  since={ageAnchors[`${r.destination}|${r.via}`] ?? null}
+                  className="text-text-secondary tabular-nums"
+                />
               </li>
             );
           })}

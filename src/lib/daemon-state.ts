@@ -247,6 +247,24 @@ export interface DaemonSnapshot {
    * only STORES the error — toast rendering is intentionally deferred.
    */
   subscriptionError: { stream: RpcEventName; error: RpcError } | null;
+  /**
+   * Local Date.now() ms timestamp of the FIRST time the UI observed
+   * each peer (keyed by `node_id`). Drives a smooth-ticking "alive"
+   * counter — the daemon's `last_seen_s` is "seconds since last
+   * heartbeat", so rendering it directly produces a 0..10..0 cycle
+   * that reads like a broken counter. Cleared on
+   * `peers.event { kind: "disconnected" }` so a peer reconnect
+   * restarts from zero.
+   */
+  peerFirstSeenAt: Record<string, number>;
+  /**
+   * Local Date.now() ms timestamp of the FIRST time the UI observed
+   * each unpaired discovered peer, keyed by `${address}|${mechanism}`.
+   * The daemon-side `PeerDiscovered.first_seen_s` is computed from
+   * `record.last_seen.elapsed()` (best-effort) and resets on every
+   * keepalive — track our own monotonic anchor instead.
+   */
+  discoveredFirstSeenAt: Record<string, number>;
 }
 
 /** Initial snapshot used before the Rust shell has reported anything. */
@@ -259,6 +277,8 @@ export const INITIAL_SNAPSHOT: DaemonSnapshot = {
   peerCount: 0,
   discovered: [],
   subscriptionError: null,
+  peerFirstSeenAt: {},
+  discoveredFirstSeenAt: {},
 };
 
 /**

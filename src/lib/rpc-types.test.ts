@@ -211,6 +211,8 @@ const _snapshot: DaemonSnapshot = {
   peerCount: 0,
   discovered: [],
   subscriptionError: null,
+  peerFirstSeenAt: {},
+  discoveredFirstSeenAt: {},
 };
 
 // ─── Plan 01.1-02 Task 1 guards: bootstrapConfig + configExists + FirstRunRole ─
@@ -329,6 +331,8 @@ const _snapshotWithCrash: DaemonSnapshot = {
   peerCount: 0,
   discovered: [],
   subscriptionError: null,
+  peerFirstSeenAt: {},
+  discoveredFirstSeenAt: {},
 };
 
 // Test 8: isCrashOnBoot narrows so .path is statically accessible —
