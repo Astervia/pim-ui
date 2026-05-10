@@ -214,30 +214,20 @@ export async function startDaemon(): Promise<void> {
     // idempotent — adapter names already starting with "PIM-" are
     // left alone.
     void invoke("plugin:pim-bluetooth|ensurePimName").catch(() => {});
-    void invoke("plugin:pim-bluetooth|listenIncoming").catch(() => {});
+    void invoke("plugin:pim-bluetooth|listenIncoming", { configPath }).catch(() => {});
     invoke<Array<{ address: string; name: string }>>(
       "plugin:pim-bluetooth|listBondedDevices",
     )
       .then((devices) => {
-        // DEBUG: surface in logcat under Tauri/Console so we can see
-        // exactly what the bridge marshalled (was returning a busted
-        // shape causing the loop to never fire on android).
-        console.warn(
-          `[pim-bt] bonded count=${
-            Array.isArray(devices) ? devices.length : "NOT_ARRAY"
-          } sample=${JSON.stringify(devices)?.slice(0, 200)}`,
-        );
         if (!Array.isArray(devices)) return;
         for (const d of devices) {
-          console.warn(
-            `[pim-bt] device addr=${d?.address} name=${d?.name} matchPIM=${
-              typeof d?.name === "string" && d.name.startsWith("PIM-")
-            }`,
-          );
           if (typeof d?.name === "string" && d.name.startsWith("PIM-")) {
-            void invoke("plugin:pim-bluetooth|connect", { address: d.address })
+            void invoke("plugin:pim-bluetooth|connect", {
+              address: d.address,
+              configPath,
+            })
               .then((r) =>
-                console.warn(`[pim-bt] connect ${d.address} -> ${JSON.stringify(r)}`),
+                console.info(`[pim-bt] connect ${d.address} -> ${JSON.stringify(r)}`),
               )
               .catch((e) =>
                 console.warn(`[pim-bt] connect ${d.address} failed: ${String(e)}`),

@@ -96,12 +96,38 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
     @InvokeArg
     class ConnectArgs {
         lateinit var address: String
+        /**
+         * Absolute path to `pim.toml`. Used by [RfcommSession] to
+         * derive the local Hello envelope (node_id, name, caps, mesh
+         * tag) via the JNI helper. Required.
+         */
+        lateinit var configPath: String
+    }
+
+    @InvokeArg
+    class ListenArgs {
+        /**
+         * Same `configPath` as [ConnectArgs.configPath]. Required so
+         * inbound RFCOMM sessions can speak the Hello protocol with
+         * the local identity baked in.
+         */
+        lateinit var configPath: String
     }
 
     /** Open accept loop server socket (or null if not running). */
     private var serverSocket: BluetoothServerSocket? = null
     private val accepting = AtomicBoolean(false)
     private var acceptThread: Thread? = null
+
+    /**
+     * Absolute path to `pim.toml`. Set by `listenIncoming(configPath)`
+     * and `connect(configPath)`; read from the per-session handshake
+     * thread to drive [RfcommSession]. Volatile so the value the
+     * accept loop sees on a fresh inbound is always the latest a
+     * caller passed in.
+     */
+    @Volatile
+    private var configPath: String? = null
 
     /** Live bridge sessions — closed wholesale by `stopAll`. */
     private val bridges = CopyOnWriteArrayList<BridgeSession>()
@@ -170,7 +196,8 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
      * Idempotent: if the accept loop is already running, returns
      * immediately. Otherwise registers an SDP record on `PIM_UUID`
      * and starts a thread that accepts inbound RFCOMM sockets.
-     * Each accept spawns its own bridge thread pair.
+     * Each accept spawns its own bridge thread pair after the
+     * `Hello` handshake completes.
      */
     @Command
     fun listenIncoming(invoke: Invoke) {
@@ -183,6 +210,8 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("bluetooth adapter unavailable or disabled")
             return
         }
+        val args = invoke.parseArgs(ListenArgs::class.java)
+        configPath = args.configPath
         // Try the hidden API first to pin RFCOMM channel 22 — that's
         // the channel pim-bluetooth on Linux dials with no SDP lookup.
         // Fall back to the public listenUsingInsecureRfcommWithServiceRecord
@@ -216,7 +245,7 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 if (sock != null) {
                     Log.i(TAG, "rfcomm accept from ${sock.remoteDevice?.address}")
-                    startBridge(sock, originLabel = "in:${sock.remoteDevice?.address}")
+                    handshakeAndBridge(sock, initiator = false)
                 }
             }
             Log.i(TAG, "accept loop exited")
@@ -278,8 +307,12 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolveObject(mapOf("address" to args.address, "success" to false))
                 return@thread
             }
-            startBridge(sock, originLabel = "out:${args.address}")
-            invoke.resolveObject(mapOf("address" to args.address, "success" to true))
+            // Stash configPath so an inbound listener that came up
+            // earlier (without one) can still drive the Hello on later
+            // accepts. The connect-side path always has it.
+            configPath = args.configPath
+            val ok = handshakeAndBridge(sock, initiator = true)
+            invoke.resolveObject(mapOf("address" to args.address, "success" to ok))
         }
     }
 
@@ -346,6 +379,40 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         }
         bridges.clear()
         invoke.resolve()
+    }
+
+    /**
+     * Drive the RFCOMM Hello/HelloAck handshake on [btSock] and, on
+     * success, wire it into the byte-pump bridge to TCP loopback.
+     * Returns true when the bridge came up.
+     *
+     * The handshake runs synchronously on the calling thread, which
+     * is either the dedicated `pim-bt-connect:<addr>` outbound thread
+     * or the `pim-bt-accept` accept loop — both blocking-IO threads,
+     * so the synchronous read is fine.
+     *
+     * On any handshake failure the BT socket is closed and the
+     * bridge is NOT started. The caller's `connect` Tauri command
+     * resolves with `success = false` so the JS layer can decide
+     * whether to retry.
+     */
+    private fun handshakeAndBridge(btSock: BluetoothSocket, initiator: Boolean): Boolean {
+        val cfg = configPath
+        if (cfg == null) {
+            Log.w(TAG, "handshakeAndBridge: configPath not set; closing inbound socket")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
+        val established = try {
+            RfcommSession.runHandshake(btSock, initiator, cfg)
+        } catch (e: IOException) {
+            Log.w(TAG, "rfcomm handshake failed: ${e.message}")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
+        val originLabel = "${if (initiator) "out" else "in"}:${established.bdAddr}"
+        startBridge(btSock, originLabel = originLabel)
+        return true
     }
 
     /**
