@@ -1,6 +1,6 @@
 [package]
 name = "pim-ui"
-version = "0.1.4"
+version = "0.1.5"
 description = "Desktop + mobile UI for the pim proximity mesh daemon"
 authors = ["Astervia"]
 license = "MIT"
@@ -36,7 +36,7 @@ tauri-plugin-dialog = "2"
 # drift in CI, (b) client-side TOML validation via the `config_validate`
 # Tauri command so the Settings tab can surface schema errors before the
 # daemon REJECTs the save.
-pim-core = "0.1.7"
+pim-core = "0.1.8"
 
 [target.'cfg(unix)'.dependencies]
 # Phase 7 spike: gethostname(3) for the BT sidecar's local-name default
