@@ -183,28 +183,71 @@ export async function startDaemon(): Promise<void> {
     if (!granted) {
       throw new Error("VPN consent not granted — cannot start mesh.");
     }
-    const { path: configPath } = await invoke<{ exists: boolean; path: string }>(
-      CMD.configExists,
-    );
+    let { exists, path: configPath } = await invoke<{
+      exists: boolean;
+      path: string;
+    }>(CMD.configExists);
+    if (!exists) {
+      // First-run on Android: write a sane-default pim.toml so
+      // `nativeStart` has something to load. Gateway role is
+      // unsupported on android (Phase B scope), so we always boot in
+      // join-the-mesh role. The node name is only used for logs /
+      // mesh-internal identification — Wi-Fi Direct / Bluetooth
+      // pairing prefixes are driven by the OS-level device name, not
+      // this string.
+      const suffix = Math.random().toString(36).slice(2, 8);
+      const { path: written } = await invoke<{ path: string }>(
+        CMD.bootstrapConfig,
+        { nodeName: `android-${suffix}`, role: "join_the_mesh" },
+      );
+      configPath = written;
+    }
     await invoke<void>("plugin:pim-vpn|start", { configPath });
 
     // Best-effort: fire up BT RFCOMM accept loop and dial out to any
     // paired peer whose name starts with `PIM-`. Fan-out is non-fatal —
     // each invoke is wrapped so a missing permission doesn't abort
     // daemon-start. Same shape for Wi-Fi P2P discovery.
+    //
+    // First, rename the BT adapter so the Linux daemon's
+    // `device_name_prefix = "PIM-"` filter passes. ensurePimName is
+    // idempotent — adapter names already starting with "PIM-" are
+    // left alone.
+    void invoke("plugin:pim-bluetooth|ensurePimName").catch(() => {});
     void invoke("plugin:pim-bluetooth|listenIncoming").catch(() => {});
     invoke<Array<{ address: string; name: string }>>(
       "plugin:pim-bluetooth|listBondedDevices",
     )
       .then((devices) => {
+        // DEBUG: surface in logcat under Tauri/Console so we can see
+        // exactly what the bridge marshalled (was returning a busted
+        // shape causing the loop to never fire on android).
+        console.warn(
+          `[pim-bt] bonded count=${
+            Array.isArray(devices) ? devices.length : "NOT_ARRAY"
+          } sample=${JSON.stringify(devices)?.slice(0, 200)}`,
+        );
+        if (!Array.isArray(devices)) return;
         for (const d of devices) {
-          if (d.name?.startsWith("PIM-")) {
+          console.warn(
+            `[pim-bt] device addr=${d?.address} name=${d?.name} matchPIM=${
+              typeof d?.name === "string" && d.name.startsWith("PIM-")
+            }`,
+          );
+          if (typeof d?.name === "string" && d.name.startsWith("PIM-")) {
             void invoke("plugin:pim-bluetooth|connect", { address: d.address })
-              .catch(() => {});
+              .then((r) =>
+                console.warn(`[pim-bt] connect ${d.address} -> ${JSON.stringify(r)}`),
+              )
+              .catch((e) =>
+                console.warn(`[pim-bt] connect ${d.address} failed: ${String(e)}`),
+              );
           }
         }
       })
-      .catch(() => {});
+      .catch((e) =>
+        console.warn(`[pim-bt] listBondedDevices failed: ${String(e)}`),
+      );
     void invoke("plugin:pim-wifi-p2p|start").catch(() => {});
   }
   return invoke(CMD.startDaemon);

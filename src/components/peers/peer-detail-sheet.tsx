@@ -131,7 +131,7 @@ export function PeerDetailSheet() {
     >
       <SheetContent
         side="right"
-        className="w-[480px] sm:max-w-[480px]"
+        className="w-full sm:w-[480px] sm:max-w-[480px]"
       >
         {/* Header — display name + short_id reveal + status pill row.
             Sits inside the sheet body padding so it inherits the chrome

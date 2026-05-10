@@ -1,5 +1,6 @@
 package org.astervia.pim
 
+import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -74,6 +75,25 @@ class WifiP2pPlugin(private val activity: Activity) : Plugin(activity) {
      * calls from PEERS_CHANGED bursts.
      */
     private val autoDialed = AtomicReference<Set<String>>(emptySet())
+
+    /**
+     * Trigger Android's Nearby-devices / location runtime permission
+     * dialog needed for Wi-Fi P2P discovery. On api 33+ this maps to
+     * NEARBY_WIFI_DEVICES + POST_NOTIFICATIONS; on api 32 and below
+     * Wi-Fi P2P scans still need ACCESS_FINE_LOCATION (the runtime
+     * gate the system enforces regardless of `neverForLocation` flag).
+     */
+    @Command
+    fun ensurePermissions(invoke: Invoke) {
+        val perms = mutableListOf<String>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            perms += Manifest.permission.NEARBY_WIFI_DEVICES
+            perms += Manifest.permission.POST_NOTIFICATIONS
+        } else {
+            perms += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        PermissionRequestRegistry.request(activity, invoke, perms.toTypedArray())
+    }
 
     @Command
     fun start(invoke: Invoke) {

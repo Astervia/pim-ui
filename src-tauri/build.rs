@@ -11,13 +11,20 @@ fn main() {
         .plugin(
             "pim-bluetooth",
             InlinedPlugin::new()
-                .commands(&["listBondedDevices", "listenIncoming", "connect", "stopAll"])
+                .commands(&[
+                    "listBondedDevices",
+                    "listenIncoming",
+                    "connect",
+                    "stopAll",
+                    "ensurePermissions",
+                    "ensurePimName",
+                ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         )
         .plugin(
             "pim-wifi-p2p",
             InlinedPlugin::new()
-                .commands(&["start", "stop"])
+                .commands(&["start", "stop", "connect", "ensurePermissions"])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         );
 

@@ -57,6 +57,15 @@ toml = "0.8"
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
 
+# Strip debug info from the dev profile so `cargo tauri android build
+# --debug` produces a phone-installable APK. Without this the
+# debug-mode `libpim_ui_lib.so` lands at ~150 MB and the APK is too
+# big to install on a low-storage device. We still keep `debug = 1`
+# (line tables) so panic backtraces remain useful in `adb logcat`.
+[profile.dev]
+strip = "debuginfo"
+debug = 1
+
 # ---------------------------------------------------------------------------
 # Phase A scaffolding for in-tree kernel development.
 #

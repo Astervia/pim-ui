@@ -24,9 +24,14 @@ import { Toaster } from "sonner";
 import { ReconnectToast } from "@/components/brand/reconnect-toast";
 import { SubscriptionErrorToast } from "@/components/brand/subscription-error-toast";
 import { ActiveScreen } from "@/components/shell/active-screen";
+import { useLogsSubscriptionLifecycle } from "@/hooks/use-logs-stream";
 import { MobileTabs } from "./mobile-tabs";
 
 export function MobileShell() {
+  // Mirror desktop AppShell — keeps `logs.event` subscribed so the
+  // ring buffer fills regardless of which tab is active. Without this
+  // the Logs tab renders empty.
+  useLogsSubscriptionLifecycle();
   return (
     <div
       className="flex h-dvh w-screen flex-col bg-background text-foreground"
