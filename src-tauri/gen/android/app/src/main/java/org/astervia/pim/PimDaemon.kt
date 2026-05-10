@@ -39,4 +39,30 @@ object PimDaemon {
      * relay+client only.
      */
     external fun nativeProvideProtect(socket: Int): Boolean
+
+    /**
+     * Re-load the config + identity at [configPath] and return the
+     * local Hello envelope as a JSON string:
+     * `{"node_id":"…","name":"…","platform":"android","caps":[…],"mesh_tag":…}`.
+     *
+     * Used by [RfcommSession] to assemble the outgoing Hello before
+     * the byte-pump bridge to TCP loopback starts. Returns null on
+     * any failure; the cause is logged at error level via the
+     * `tracing-android` logcat layer. Stateless: no global state on
+     * the Rust side, the call re-derives everything per invocation.
+     *
+     * Spec: `kernel/docs/architecture/transports/bt-rfcomm-protocol.md`.
+     */
+    external fun nativeLocalIdentity(configPath: String): String?
+
+    /**
+     * Compute the 32-hex `HMAC-SHA256(mesh_handshake_key, peerNodeIdHex)`
+     * for verifying an inbound Hello's `mesh_tag`. Returns null on the
+     * open mesh (no handshake key derived) or on any failure.
+     *
+     * Used by [RfcommSession] for constant-time mesh-tag verification.
+     * The Rust side never exposes the raw mesh handshake key — only
+     * the per-peer HMAC.
+     */
+    external fun nativeComputeMeshTag(configPath: String, peerNodeIdHex: String): String?
 }
