@@ -92,7 +92,7 @@ export function AddPeerSheet() {
     >
       <SheetContent
         side="right"
-        className="w-[480px] sm:max-w-[480px]"
+        className="w-full sm:w-[480px] sm:max-w-[480px]"
         aria-label="add a static peer"
       >
         <SheetHeader className="pb-5 border-b border-border">

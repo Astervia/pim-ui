@@ -66,9 +66,11 @@ const COPY: Record<Exclude<StepId, "done">, StepCopy> = {
     skip: "Skip Bluetooth",
     invoke: async () => {
       try {
-        await invoke<unknown>("plugin:pim-bluetooth|listBondedDevices");
+        await invoke<Record<string, boolean>>(
+          "plugin:pim-bluetooth|ensurePermissions",
+        );
       } catch {
-        // Plugin not registered yet.
+        // Plugin not registered yet (non-android build) — no-op.
       }
     },
   },
@@ -80,9 +82,11 @@ const COPY: Record<Exclude<StepId, "done">, StepCopy> = {
     skip: "Skip Wi-Fi Direct",
     invoke: async () => {
       try {
-        await invoke<unknown>("plugin:pim-wifi-p2p|start");
+        await invoke<Record<string, boolean>>(
+          "plugin:pim-wifi-p2p|ensurePermissions",
+        );
       } catch {
-        // Plugin not registered yet.
+        // Plugin not registered yet (non-android build) — no-op.
       }
     },
   },

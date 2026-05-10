@@ -1,5 +1,6 @@
 package org.astervia.pim
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -11,6 +12,8 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import android.app.Activity
 import org.json.JSONArray
@@ -49,16 +52,45 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         private const val TAG = "pim-bt-plugin"
 
         /**
-         * PIM service UUID — matches the Linux pim-bluetooth side. Both
-         * peers register / connect to this UUID via insecure RFCOMM.
+         * PIM service UUID — registered via SDP as a fallback for
+         * implementations that resolve UUID → channel rather than
+         * dialing the raw channel. The Linux pim-bluetooth daemon
+         * dials raw channel 22 directly, so the SDP record is
+         * primarily there for non-pim BT discovery tools.
          * 8e2c1d20-7b4e-4f9b-9b9d-91c4d97f8e7a
          */
         val PIM_UUID: UUID = UUID.fromString("8e2c1d20-7b4e-4f9b-9b9d-91c4d97f8e7a")
+
+        /**
+         * Bluetooth Serial Port Profile UUID. We try this on dial as
+         * a second path because the Linux desktop registers an SP SDP
+         * record on channel 22 (`sudo sdptool add --channel=22 SP`)
+         * to advertise its raw channel-22 listener — pim-bluetooth on
+         * Linux otherwise has no SDP record at all. Android dialing
+         * SPP_UUID resolves to channel 22 via SDP and the connect
+         * lands on the desktop's listener.
+         */
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
+
         const val SERVICE_NAME = "PIM Mesh"
         const val LOCAL_LOOPBACK_PORT = 9100
 
+        /**
+         * RFCOMM channel pim-bluetooth on Linux binds and dials. Must
+         * match `[bluetooth_rfcomm].channel` in the daemon config. We
+         * pin this channel via the hidden BluetoothAdapter API so the
+         * Linux raw-channel dial reaches us.
+         */
+        const val PIM_RFCOMM_CHANNEL = 22
+
         /** Buffer size for the bridge byte-pump loops. */
         private const val BRIDGE_BUF = 8 * 1024
+    }
+
+    @InvokeArg
+    class EnsureNameArgs {
+        /** Optional explicit override; falls back to "PIM-android-<addr-tail>". */
+        var name: String? = null
     }
 
     @InvokeArg
@@ -79,21 +111,59 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         return bm?.adapter
     }
 
+    /**
+     * Trigger Android's Nearby-devices runtime permission dialog
+     * (BLUETOOTH_CONNECT/SCAN/ADVERTISE bundle on api 31+; on api ≤ 30
+     * we fall back to the legacy ACCESS_FINE_LOCATION + BLUETOOTH_ADMIN
+     * pair). Resolves with `{ <perm>: granted }` per Android's
+     * `onRequestPermissionsResult` contract.
+     */
+    @Command
+    fun ensurePermissions(invoke: Invoke) {
+        val perms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+            )
+        } else {
+            // Pre-Android-12 used BLUETOOTH + BLUETOOTH_ADMIN as install
+            // perms and ACCESS_FINE_LOCATION at runtime for scans.
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        PermissionRequestRegistry.request(activity, invoke, perms)
+    }
+
     @Command
     fun listBondedDevices(invoke: Invoke) {
         val a = adapter()
+        // Use a plain Kotlin List<Map<String, String>> — Tauri's
+        // Android bridge serializes that into a real JS array of
+        // objects. `JSArray`/`JSObject` (Tauri's plugin types) round-
+        // trip as `{ "values": [{ "nameValuePairs": { ... } }] }` on
+        // the JS side because the bridge uses Jackson reflection on
+        // their internal structure.
+        val out = mutableListOf<Map<String, String>>()
         if (a == null || !a.isEnabled) {
-            invoke.resolveObject(JSONArray())
+            Log.w(TAG, "listBondedDevices: adapter null or disabled")
+            invoke.resolveObject(out)
             return
         }
-        val arr = JSONArray()
-        for (d: BluetoothDevice in a.bondedDevices) {
-            val o = JSONObject()
-            o.put("address", d.address)
-            o.put("name", d.name ?: "")
-            arr.put(o)
+        val bonded = try {
+            a.bondedDevices
+        } catch (e: SecurityException) {
+            Log.w(TAG, "listBondedDevices: BLUETOOTH_CONNECT not granted: ${e.message}")
+            invoke.resolveObject(out)
+            return
         }
-        invoke.resolveObject(arr)
+        for (d: BluetoothDevice in bonded) {
+            val name = try { d.name ?: "" } catch (_: SecurityException) { "" }
+            val addr = try { d.address } catch (_: SecurityException) { "" }
+            out.add(mapOf("address" to addr, "name" to name))
+            Log.i(TAG, "  bonded: $addr name='$name' (matches PIM-: ${name.startsWith("PIM-")})")
+        }
+        Log.i(TAG, "listBondedDevices: ${out.size} devices bonded")
+        invoke.resolveObject(out)
     }
 
     /**
@@ -113,14 +183,23 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("bluetooth adapter unavailable or disabled")
             return
         }
-        try {
-            serverSocket = a.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, PIM_UUID)
-        } catch (e: SecurityException) {
-            invoke.reject("BLUETOOTH_CONNECT permission missing: ${e.message}")
-            return
-        } catch (e: IOException) {
-            invoke.reject("listenUsingInsecureRfcomm failed: ${e.message}")
-            return
+        // Try the hidden API first to pin RFCOMM channel 22 — that's
+        // the channel pim-bluetooth on Linux dials with no SDP lookup.
+        // Fall back to the public listenUsingInsecureRfcommWithServiceRecord
+        // (system-assigned channel + SDP UUID) so the listener still
+        // works when the hidden API is locked down.
+        serverSocket = bindOnPimChannel(a)
+        if (serverSocket == null) {
+            try {
+                serverSocket = a.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, PIM_UUID)
+                Log.w(TAG, "fell back to SDP-only listener — Linux raw-channel dial may miss us")
+            } catch (e: SecurityException) {
+                invoke.reject("BLUETOOTH_CONNECT permission missing: ${e.message}")
+                return
+            } catch (e: IOException) {
+                invoke.reject("listenUsingInsecureRfcomm failed: ${e.message}")
+                return
+            }
         }
         accepting.set(true)
         acceptThread = thread(start = true, isDaemon = true, name = "pim-bt-accept") {
@@ -156,8 +235,7 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ConnectArgs::class.java)
         val a = adapter()
         if (a == null || !a.isEnabled) {
-            val out = JSONObject().put("address", args.address).put("success", false)
-            invoke.resolveObject(out)
+            invoke.resolveObject(mapOf("address" to args.address, "success" to false))
             return
         }
         thread(start = true, isDaemon = true, name = "pim-bt-connect:${args.address}") {
@@ -170,21 +248,26 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
                 a.getRemoteDevice(args.address)
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "invalid bt address ${args.address}: ${e.message}")
-                val out = JSONObject().put("address", args.address).put("success", false)
-                invoke.resolveObject(out)
+                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
                 return@thread
             }
-            val sock = try {
-                device.createInsecureRfcommSocketToServiceRecord(PIM_UUID)
-            } catch (e: SecurityException) {
-                Log.w(TAG, "createInsecureRfcomm: ${e.message}")
-                val out = JSONObject().put("address", args.address).put("success", false)
-                invoke.resolveObject(out)
-                return@thread
-            } catch (e: IOException) {
-                Log.w(TAG, "createInsecureRfcomm: ${e.message}")
-                val out = JSONObject().put("address", args.address).put("success", false)
-                invoke.resolveObject(out)
+            // Dial path priority:
+            //   1. Hidden raw-channel API on PIM_RFCOMM_CHANNEL — fastest
+            //      when available, matches Linux pim-bluetooth's raw
+            //      channel-22 listener directly.
+            //   2. SDP UUID lookup on SPP_UUID — works against the
+            //      `sdptool add --channel=22 SP` advertisement the
+            //      Linux desktop registers as the SDP front for the
+            //      raw channel-22 listener.
+            //   3. SDP UUID lookup on PIM_UUID — works against
+            //      Android peers (which register SDP records for
+            //      this UUID via listenUsingInsecureRfcommWithServiceRecord).
+            val sock = connectOnPimChannel(device)
+                ?: dialUuid(device, SPP_UUID)
+                ?: dialUuid(device, PIM_UUID)
+            if (sock == null) {
+                Log.w(TAG, "all RFCOMM dial paths failed for ${args.address}")
+                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
                 return@thread
             }
             try {
@@ -192,14 +275,60 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: IOException) {
                 Log.w(TAG, "rfcomm connect ${args.address} failed: ${e.message}")
                 try { sock.close() } catch (_: IOException) {}
-                val out = JSONObject().put("address", args.address).put("success", false)
-                invoke.resolveObject(out)
+                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
                 return@thread
             }
             startBridge(sock, originLabel = "out:${args.address}")
-            val out = JSONObject().put("address", args.address).put("success", true)
-            invoke.resolveObject(out)
+            invoke.resolveObject(mapOf("address" to args.address, "success" to true))
         }
+    }
+
+    /**
+     * Rename the BluetoothAdapter so the Linux pim-daemon's
+     * `device_name_prefix = "PIM-"` filter matches us. Idempotent: a
+     * name already starting with "PIM-" is left alone.
+     *
+     * Returns `{ name, renamed }`. Most Androids expose
+     * `BluetoothAdapter.setName` to apps holding `BLUETOOTH_CONNECT`;
+     * a few OEMs deny it silently — `renamed` reflects the actual
+     * adapter state after the call, not the success of the syscall.
+     */
+    @Command
+    fun ensurePimName(invoke: Invoke) {
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val args = try {
+            invoke.parseArgs(EnsureNameArgs::class.java)
+        } catch (_: Exception) {
+            EnsureNameArgs()
+        }
+        val current = try { a.name ?: "" } catch (_: SecurityException) { "" }
+        val target = args.name ?: run {
+            // Use the bottom 6 hex of the BT MAC as a stable suffix so
+            // multiple PIM phones in the same room don't collide on
+            // adapter name.
+            val tail = try {
+                a.address.replace(":", "").takeLast(6)
+            } catch (_: SecurityException) {
+                "android"
+            }
+            "PIM-android-$tail"
+        }
+        if (current.startsWith("PIM-")) {
+            invoke.resolveObject(mapOf("name" to current, "renamed" to false))
+            return
+        }
+        val ok = try {
+            a.setName(target)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "setName SecurityException: ${e.message}")
+            false
+        }
+        val after = try { a.name ?: "" } catch (_: SecurityException) { current }
+        invoke.resolveObject(mapOf("name" to after, "renamed" to (ok && after.startsWith("PIM-"))))
     }
 
     /**
@@ -276,6 +405,77 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         Log.i(TAG, "bridge[$originLabel] up")
+    }
+
+    /**
+     * Dial `device` using a UUID-based RFCOMM SDP lookup. Returns
+     * null on any failure so the caller can try the next path. The
+     * caller still has to invoke `connect()` on the returned socket
+     * to complete the link.
+     */
+    private fun dialUuid(device: BluetoothDevice, uuid: UUID): BluetoothSocket? {
+        return try {
+            device.createInsecureRfcommSocketToServiceRecord(uuid)
+        } catch (e: Throwable) {
+            Log.w(TAG, "dial uuid=$uuid failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Reflectively call the hidden
+     * `BluetoothAdapter.listenUsingInsecureRfcommOn(int)` to bind
+     * RFCOMM channel [PIM_RFCOMM_CHANNEL] directly. The public
+     * variant of this method only accepts a UUID and lets the system
+     * pick a channel, which doesn't match Linux pim-bluetooth's
+     * raw-channel dial. Returns null if the hidden API is locked
+     * down (modern Android grey/blacklist enforcement) so the caller
+     * can fall back to the SDP listener.
+     */
+    private fun bindOnPimChannel(a: BluetoothAdapter): BluetoothServerSocket? {
+        return try {
+            val m = a.javaClass.getMethod(
+                "listenUsingInsecureRfcommOn",
+                Int::class.javaPrimitiveType,
+            )
+            val ss = m.invoke(a, PIM_RFCOMM_CHANNEL) as? BluetoothServerSocket
+            if (ss != null) {
+                Log.i(TAG, "rfcomm bound on channel $PIM_RFCOMM_CHANNEL via hidden API")
+            }
+            ss
+        } catch (e: Throwable) {
+            Log.w(
+                TAG,
+                "hidden listenUsingInsecureRfcommOn unavailable, falling back to SDP listener: ${e.message}",
+            )
+            null
+        }
+    }
+
+    /**
+     * Reflectively call the hidden
+     * `BluetoothDevice.createInsecureRfcommSocket(int)` to dial
+     * channel [PIM_RFCOMM_CHANNEL] directly. Returns null on any
+     * failure so the caller can fall back to the UUID-based dial.
+     */
+    private fun connectOnPimChannel(device: BluetoothDevice): BluetoothSocket? {
+        return try {
+            val m = device.javaClass.getMethod(
+                "createInsecureRfcommSocket",
+                Int::class.javaPrimitiveType,
+            )
+            val s = m.invoke(device, PIM_RFCOMM_CHANNEL) as? BluetoothSocket
+            if (s != null) {
+                Log.i(TAG, "rfcomm dial channel $PIM_RFCOMM_CHANNEL via hidden API")
+            }
+            s
+        } catch (e: Throwable) {
+            Log.w(
+                TAG,
+                "hidden createInsecureRfcommSocket unavailable, falling back to UUID dial: ${e.message}",
+            )
+            null
+        }
     }
 
     /**
