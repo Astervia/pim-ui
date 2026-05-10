@@ -410,9 +410,42 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             try { btSock.close() } catch (_: IOException) {}
             return false
         }
+        val peerNodeId = try {
+            hexToBytes(established.peer.nodeId)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "rfcomm: peer node_id not 16-byte hex: ${e.message}")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
         val originLabel = "${if (initiator) "out" else "in"}:${established.bdAddr}"
-        startBridge(btSock, originLabel = originLabel)
+        startBridge(btSock, originLabel = originLabel, peerNodeId = peerNodeId)
+        // Tell the daemon a peer just appeared on the loopback bridge
+        // so it elects itself as the Noise initiator when its NodeId
+        // is lower than the peer's. Mirrors what the Linux-side
+        // `RfcommEvent::Discovered` handler does in `pim-daemon::app`.
+        try {
+            PimDaemon.nativeNotifyRfcommPeerDiscovered(established.peer.nodeId)
+        } catch (e: Throwable) {
+            Log.w(TAG, "nativeNotifyRfcommPeerDiscovered failed: ${e.message}")
+        }
         return true
+    }
+
+    /**
+     * Decode a 32-character lowercase-hex NodeId into the 16-byte
+     * representation pim-transport expects as the first message on a
+     * fresh TCP connection. Throws on non-hex input or wrong length.
+     */
+    private fun hexToBytes(hex: String): ByteArray {
+        require(hex.length == 32) { "expected 32 hex chars, got ${hex.length}" }
+        val out = ByteArray(16)
+        for (i in 0 until 16) {
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            require(hi >= 0 && lo >= 0) { "bad hex at offset ${i * 2}" }
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
     }
 
     /**
@@ -420,12 +453,40 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
      * connection on `LOCAL_LOOPBACK_PORT`. Spawns two threads —
      * one per direction — and registers the session so `stopAll`
      * can close both halves.
+     *
+     * Mirrors `pim-bluetooth/src/rfcomm/bridge.rs`: writes the
+     * REMOTE peer's 16-byte NodeId into the local TCP socket as the
+     * very first 16 bytes so the daemon's `TcpTransport::handle_incoming`
+     * identifies the bridged peer correctly. Without this prefix the
+     * daemon's listener stays blocked reading 16 bytes that never
+     * come, the Noise handshake never starts, and the peer never
+     * appears in `peers.list`.
      */
-    private fun startBridge(btSock: BluetoothSocket, originLabel: String) {
+    private fun startBridge(
+        btSock: BluetoothSocket,
+        originLabel: String,
+        peerNodeId: ByteArray,
+    ) {
+        require(peerNodeId.size == 16) { "peerNodeId must be 16 bytes" }
         val tcpSock: Socket = try {
             Socket("127.0.0.1", LOCAL_LOOPBACK_PORT)
         } catch (e: IOException) {
             Log.w(TAG, "bridge[$originLabel] tcp connect failed: ${e.message}")
+            try { btSock.close() } catch (_: IOException) {}
+            return
+        }
+        try {
+            tcpSock.tcpNoDelay = true
+        } catch (_: Exception) {
+            // Non-fatal — Android sockets honour Nagle by default;
+            // the loopback path is short anyway.
+        }
+        try {
+            tcpSock.getOutputStream().write(peerNodeId)
+            tcpSock.getOutputStream().flush()
+        } catch (e: IOException) {
+            Log.w(TAG, "bridge[$originLabel] inject peer node_id failed: ${e.message}")
+            try { tcpSock.close() } catch (_: IOException) {}
             try { btSock.close() } catch (_: IOException) {}
             return
         }

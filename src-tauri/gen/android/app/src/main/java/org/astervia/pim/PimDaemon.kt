@@ -65,4 +65,19 @@ object PimDaemon {
      * the per-peer HMAC.
      */
     external fun nativeComputeMeshTag(configPath: String, peerNodeIdHex: String): String?
+
+    /**
+     * Notify the running daemon that a Kotlin RFCOMM session has
+     * completed its Hello handshake with [peerNodeIdHex] (32-char hex)
+     * and stood the byte-bridge to TCP loopback up. Mirrors what the
+     * Linux-side `RfcommEvent::Discovered` path does — spawns the
+     * Noise initiator election so the side with the lower NodeId
+     * starts the Noise handshake. Without this call, both daemons
+     * sit as responders and never establish a Noise session.
+     *
+     * No-op when the daemon hasn't published its state yet (race
+     * between `nativeStart` and the first BT accept; the Linux-side
+     * path has the same guard).
+     */
+    external fun nativeNotifyRfcommPeerDiscovered(peerNodeIdHex: String)
 }
