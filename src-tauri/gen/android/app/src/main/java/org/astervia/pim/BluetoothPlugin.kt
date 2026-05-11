@@ -6,7 +6,12 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -21,8 +26,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -85,6 +92,52 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
 
         /** Buffer size for the bridge byte-pump loops. */
         private const val BRIDGE_BUF = 8 * 1024
+
+        /**
+         * Name prefix every PIM peer advertises on its BT adapter
+         * (`ensurePimName` enforces this on Android). The discovery
+         * loop filters ACTION_FOUND broadcasts against this prefix so
+         * an unrelated nearby phone doesn't get a pair dialog popped
+         * at it.
+         */
+        const val PIM_NAME_PREFIX = "PIM-"
+
+        /**
+         * Time between successive `adapter.startDiscovery()` cycles.
+         * BR/EDR inquiry runs ~12 s per cycle and is power-hungry; we
+         * idle in between so the radio (and A2DP, if any) recovers.
+         * Mirrors the macOS Swift sidecar's poll interval.
+         */
+        private const val DISCOVERY_RESTART_INTERVAL_MS = 60_000L
+
+        /**
+         * Per-address cooldown after a declined pair dialog
+         * (`BOND_BONDING → BOND_NONE` transition). Avoids spamming the
+         * user with the same pair confirm dialog every inquiry cycle.
+         * Matches the macOS sidecar's `COOLDOWN_DECLINED_PAIRING_SECS`
+         * default.
+         */
+        private const val BOND_COOLDOWN_MS = 10L * 60L * 1000L
+
+        /** Default duration the system discoverable dialog asks for. */
+        private const val DEFAULT_DISCOVERABLE_DURATION_S = 180
+
+        /**
+         * Interval between outbound-reconnect sweeps. Every tick the
+         * plugin iterates `BluetoothAdapter.bondedDevices` for PIM-*
+         * peers and dials any that don't currently have an active
+         * bridge — mirrors the desktop pim-bluetooth crate's 30 s
+         * outbound poll, but tighter so a remote daemon restart
+         * recovers visibly faster.
+         */
+        private const val OUTBOUND_RECONNECT_INTERVAL_MS = 15_000L
+
+        /**
+         * Minimum gap between successive dial attempts for the same
+         * address. Prevents the reconnect sweep from hammering a
+         * peer that's slow to come up.
+         */
+        private const val REDIAL_COOLDOWN_MS = 10_000L
     }
 
     @InvokeArg
@@ -131,6 +184,91 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** Live bridge sessions — closed wholesale by `stopAll`. */
     private val bridges = CopyOnWriteArrayList<BridgeSession>()
+
+    /**
+     * True while the discovery loop is active. Drives both the
+     * `ACTION_FOUND` filter (we only auto-bond when scanning) and the
+     * periodic restart of `adapter.startDiscovery()`, which Android
+     * tears down after each inquiry cycle (~12 s).
+     */
+    private val discovering = AtomicBoolean(false)
+
+    /** Registered `ACTION_FOUND` receiver — null when not discovering. */
+    private var foundReceiver: BroadcastReceiver? = null
+
+    /**
+     * Registered `ACTION_BOND_STATE_CHANGED` receiver. We keep this
+     * separate from `foundReceiver` so the bond-state watcher stays
+     * armed for the whole bridge lifetime (a bond can complete after
+     * `stopDiscovery` if the user takes a while to confirm the
+     * dialog). Closed by `stopAll`.
+     */
+    private var bondReceiver: BroadcastReceiver? = null
+
+    /**
+     * Per-address cooldown (epoch-ms). An address sits in this map if
+     * its most recent `BOND_BONDING → BOND_NONE` transition (user
+     * declined or timed out the pair dialog) is within
+     * [BOND_COOLDOWN_MS]. The discovery filter skips devices in
+     * cooldown so we don't re-pop the dialog every inquiry cycle.
+     */
+    private val pairCooldown = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Set of addresses with a `BOND_BONDING` in flight. Prevents two
+     * back-to-back ACTION_FOUND hits on the same address from
+     * triggering parallel `createBond` calls — Android handles that
+     * gracefully but the duplicate calls produce a confusing log
+     * stream.
+     */
+    private val bondInFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Main-thread handler driving the periodic
+     * `adapter.startDiscovery()` restart. The platform receiver
+     * machinery insists on a `Looper`-attached scheduler; the main
+     * looper is the simplest available.
+     */
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val discoveryRestartRunnable = Runnable { restartDiscoveryIfActive() }
+
+    /**
+     * Number of outbound RFCOMM `connect()` operations currently in
+     * progress. The discovery cycle reads this and **skips** firing
+     * `adapter.startDiscovery()` while any connect is in flight —
+     * BR/EDR inquiry on the local controller disrupts new RFCOMM
+     * links, so running both at the same time turns a working dial
+     * into a 5-second-timeout `read failed, ret: -1` failure
+     * (observed 2026-05-10 on Xiaomi Note 11 Pro+, Android 13).
+     *
+     * Bumped at the top of `connect` and `autoConnectAfterBond`,
+     * dropped in their finally blocks. AtomicInteger so the two
+     * worker threads + the main-handler discovery callback can read
+     * + mutate safely.
+     */
+    private val outboundConnectsInFlight = AtomicInteger(0)
+
+    /**
+     * Addresses with currently-live RFCOMM bridges. Maintained by
+     * `startBridge` (insert) and `BridgeSession.close` (remove). Used
+     * by the outbound-reconnect sweep to know which bonded PIM peers
+     * need a fresh dial after a disconnection.
+     */
+    private val activeBridges = ConcurrentHashMap<String, BridgeSession>()
+
+    /**
+     * Per-address timestamp (epoch-ms) of the most recent outbound
+     * dial attempt. The reconnect sweep skips addresses whose last
+     * attempt is within [REDIAL_COOLDOWN_MS], so a peer that's slow
+     * to come up doesn't get hammered every 15 s.
+     */
+    private val redialCooldown = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Runnable that drives the periodic outbound-reconnect sweep.
+     * Scheduled at `listenIncoming` start, cancelled by `stopAll`.
+     */
+    private val outboundReconnectRunnable = Runnable { tryReconnectAllBondedPim() }
 
     private fun adapter(): BluetoothAdapter? {
         val bm = activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -250,6 +388,16 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             }
             Log.i(TAG, "accept loop exited")
         }
+        // Arm the outbound-reconnect sweep so a bonded PIM peer that
+        // we lose the bridge to (e.g. remote daemon restart) gets
+        // re-dialed without needing a UI-level Start Daemon press.
+        try {
+            mainHandler.removeCallbacks(outboundReconnectRunnable)
+            mainHandler.postDelayed(
+                outboundReconnectRunnable,
+                OUTBOUND_RECONNECT_INTERVAL_MS,
+            )
+        } catch (_: Exception) {}
         invoke.resolve()
     }
 
@@ -268,51 +416,56 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         thread(start = true, isDaemon = true, name = "pim-bt-connect:${args.address}") {
+            outboundConnectsInFlight.incrementAndGet()
             try {
-                a.cancelDiscovery()
-            } catch (_: SecurityException) {
-                // BLUETOOTH_SCAN missing — non-fatal for outbound connect.
+                try {
+                    a.cancelDiscovery()
+                } catch (_: SecurityException) {
+                    // BLUETOOTH_SCAN missing — non-fatal for outbound connect.
+                }
+                val device = try {
+                    a.getRemoteDevice(args.address)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "invalid bt address ${args.address}: ${e.message}")
+                    invoke.resolveObject(mapOf("address" to args.address, "success" to false))
+                    return@thread
+                }
+                // Dial path priority:
+                //   1. Hidden raw-channel API on PIM_RFCOMM_CHANNEL — fastest
+                //      when available, matches Linux pim-bluetooth's raw
+                //      channel-22 listener directly.
+                //   2. SDP UUID lookup on SPP_UUID — works against the
+                //      `sdptool add --channel=22 SP` advertisement the
+                //      Linux desktop registers as the SDP front for the
+                //      raw channel-22 listener.
+                //   3. SDP UUID lookup on PIM_UUID — works against
+                //      Android peers (which register SDP records for
+                //      this UUID via listenUsingInsecureRfcommWithServiceRecord).
+                val sock = connectOnPimChannel(device)
+                    ?: dialUuid(device, SPP_UUID)
+                    ?: dialUuid(device, PIM_UUID)
+                if (sock == null) {
+                    Log.w(TAG, "all RFCOMM dial paths failed for ${args.address}")
+                    invoke.resolveObject(mapOf("address" to args.address, "success" to false))
+                    return@thread
+                }
+                try {
+                    sock.connect()
+                } catch (e: IOException) {
+                    Log.w(TAG, "rfcomm connect ${args.address} failed: ${e.message}")
+                    try { sock.close() } catch (_: IOException) {}
+                    invoke.resolveObject(mapOf("address" to args.address, "success" to false))
+                    return@thread
+                }
+                // Stash configPath so an inbound listener that came up
+                // earlier (without one) can still drive the Hello on later
+                // accepts. The connect-side path always has it.
+                configPath = args.configPath
+                val ok = handshakeAndBridge(sock, initiator = true)
+                invoke.resolveObject(mapOf("address" to args.address, "success" to ok))
+            } finally {
+                outboundConnectsInFlight.decrementAndGet()
             }
-            val device = try {
-                a.getRemoteDevice(args.address)
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "invalid bt address ${args.address}: ${e.message}")
-                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
-                return@thread
-            }
-            // Dial path priority:
-            //   1. Hidden raw-channel API on PIM_RFCOMM_CHANNEL — fastest
-            //      when available, matches Linux pim-bluetooth's raw
-            //      channel-22 listener directly.
-            //   2. SDP UUID lookup on SPP_UUID — works against the
-            //      `sdptool add --channel=22 SP` advertisement the
-            //      Linux desktop registers as the SDP front for the
-            //      raw channel-22 listener.
-            //   3. SDP UUID lookup on PIM_UUID — works against
-            //      Android peers (which register SDP records for
-            //      this UUID via listenUsingInsecureRfcommWithServiceRecord).
-            val sock = connectOnPimChannel(device)
-                ?: dialUuid(device, SPP_UUID)
-                ?: dialUuid(device, PIM_UUID)
-            if (sock == null) {
-                Log.w(TAG, "all RFCOMM dial paths failed for ${args.address}")
-                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
-                return@thread
-            }
-            try {
-                sock.connect()
-            } catch (e: IOException) {
-                Log.w(TAG, "rfcomm connect ${args.address} failed: ${e.message}")
-                try { sock.close() } catch (_: IOException) {}
-                invoke.resolveObject(mapOf("address" to args.address, "success" to false))
-                return@thread
-            }
-            // Stash configPath so an inbound listener that came up
-            // earlier (without one) can still drive the Hello on later
-            // accepts. The connect-side path always has it.
-            configPath = args.configPath
-            val ok = handshakeAndBridge(sock, initiator = true)
-            invoke.resolveObject(mapOf("address" to args.address, "success" to ok))
         }
     }
 
@@ -364,6 +517,393 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolveObject(mapOf("name" to after, "renamed" to (ok && after.startsWith("PIM-"))))
     }
 
+    @InvokeArg
+    class StartDiscoveryArgs {
+        /** `pim.toml` path; reused on auto-connect after a fresh bond. */
+        lateinit var configPath: String
+    }
+
+    @InvokeArg
+    class RequestDiscoverableArgs {
+        /**
+         * Seconds the adapter should advertise itself. Android caps
+         * this at 3 600 (1 h); any non-positive value asks for the
+         * platform default. Optional.
+         */
+        var durationSeconds: Int? = null
+    }
+
+    /**
+     * Begin scanning for nearby PIM-* devices and trigger pairing on
+     * each one. The flow:
+     *
+     *   ACTION_FOUND (name starts with PIM-, bond != BONDED, not in
+     *   cooldown, not already bonding)
+     *     → device.createBond()  (Android pops the system pair dialog)
+     *   ACTION_BOND_STATE_CHANGED → BOND_BONDED
+     *     → connect(address, configPath)  (RFCOMM dial + Hello/HelloAck)
+     *
+     * Idempotent: re-calling while already discovering replaces the
+     * stored `configPath` (so callers can change roles between starts)
+     * but does not restart the receivers.
+     *
+     * Power note: BR/EDR inquiry is expensive — Android schedules its
+     * own ~12 s inquiry window per `startDiscovery()` call. We
+     * re-arm every [DISCOVERY_RESTART_INTERVAL_MS] (60 s default) so
+     * the radio idles in between. Pair `stopDiscovery` with every
+     * `startDiscovery` to avoid leaving the loop running across UI
+     * navigations.
+     */
+    @Command
+    fun startDiscovery(invoke: Invoke) {
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val args = invoke.parseArgs(StartDiscoveryArgs::class.java)
+        configPath = args.configPath
+        if (!discovering.compareAndSet(false, true)) {
+            // Already armed; reusing the live receivers is enough.
+            invoke.resolve()
+            return
+        }
+        registerBondReceiverIfAbsent()
+        registerFoundReceiver()
+        kickDiscoveryCycle()
+        invoke.resolve()
+    }
+
+    /**
+     * Stop the periodic inquiry loop and unregister the ACTION_FOUND
+     * receiver. The ACTION_BOND_STATE_CHANGED receiver stays armed —
+     * a bond confirmation dialog opened just before `stopDiscovery`
+     * can still complete and trigger the auto-connect. `stopAll`
+     * tears the bond receiver down with everything else.
+     */
+    @Command
+    fun stopDiscovery(invoke: Invoke) {
+        if (!discovering.compareAndSet(true, false)) {
+            invoke.resolve()
+            return
+        }
+        try {
+            mainHandler.removeCallbacks(discoveryRestartRunnable)
+        } catch (_: Exception) {}
+        try {
+            adapter()?.cancelDiscovery()
+        } catch (_: SecurityException) {
+            // BLUETOOTH_SCAN missing — best-effort.
+        }
+        val r = foundReceiver
+        foundReceiver = null
+        if (r != null) {
+            try { activity.unregisterReceiver(r) } catch (_: IllegalArgumentException) {}
+        }
+        invoke.resolve()
+    }
+
+    /**
+     * Pop the Android system "make device discoverable" dialog. Returns
+     * `{ requested: true }` after firing the intent — Android does not
+     * give us a synchronous yes/no answer (the result comes back on the
+     * activity result channel, which Tauri 2 plugins don't expose
+     * directly). The dashboard widget polls
+     * `BluetoothAdapter.scanMode` afterwards to verify.
+     */
+    @Command
+    fun requestDiscoverable(invoke: Invoke) {
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val args = try {
+            invoke.parseArgs(RequestDiscoverableArgs::class.java)
+        } catch (_: Exception) {
+            RequestDiscoverableArgs()
+        }
+        val secs = (args.durationSeconds ?: DEFAULT_DISCOVERABLE_DURATION_S)
+            .coerceIn(0, 3600)
+        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, secs)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            activity.startActivity(intent)
+            invoke.resolveObject(mapOf("requested" to true, "durationSeconds" to secs))
+        } catch (e: Throwable) {
+            Log.w(TAG, "requestDiscoverable failed: ${e.message}")
+            invoke.reject("requestDiscoverable failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Register the bond-state watcher exactly once per plugin lifetime.
+     * We can't easily decide when to unregister — the auto-connect
+     * after pair-accept is what makes the whole flow work, and a user
+     * who taps Confirm five seconds after stopDiscovery still expects
+     * the connect. `stopAll` tears it down with the rest of the
+     * plugin state.
+     */
+    private fun registerBondReceiverIfAbsent() {
+        if (bondReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+                val device: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                val newState = intent.getIntExtra(
+                    BluetoothDevice.EXTRA_BOND_STATE,
+                    BluetoothDevice.BOND_NONE,
+                )
+                val prevState = intent.getIntExtra(
+                    BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE,
+                    BluetoothDevice.BOND_NONE,
+                )
+                if (device == null) return
+                val addr = try { device.address } catch (_: SecurityException) { return }
+                val name = try { device.name ?: "" } catch (_: SecurityException) { "" }
+                Log.i(TAG, "bond-state $addr name='$name' $prevState -> $newState")
+                when (newState) {
+                    BluetoothDevice.BOND_BONDED -> {
+                        bondInFlight.remove(addr)
+                        pairCooldown.remove(addr)
+                        if (name.startsWith(PIM_NAME_PREFIX)) {
+                            autoConnectAfterBond(addr)
+                        }
+                    }
+                    BluetoothDevice.BOND_NONE -> {
+                        bondInFlight.remove(addr)
+                        if (prevState == BluetoothDevice.BOND_BONDING) {
+                            // Treat as "user declined / pair timed out".
+                            // Cooldown so the next inquiry cycle doesn't
+                            // immediately re-pop the dialog.
+                            pairCooldown[addr] = System.currentTimeMillis()
+                            Log.i(TAG, "bond declined or timed out for $addr — cooldown ${BOND_COOLDOWN_MS / 1000}s")
+                        }
+                    }
+                    else -> { /* BOND_BONDING — still in progress */ }
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                activity.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                activity.registerReceiver(r, filter)
+            }
+            bondReceiver = r
+        } catch (e: Throwable) {
+            Log.w(TAG, "registerReceiver(bond) failed: ${e.message}")
+        }
+    }
+
+    /** Register the discovery-found receiver. Idempotent per call site. */
+    private fun registerFoundReceiver() {
+        if (foundReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                if (intent.action != BluetoothDevice.ACTION_FOUND) return
+                val device: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                if (device == null) return
+                val name = try { device.name ?: "" } catch (_: SecurityException) { "" }
+                if (!name.startsWith(PIM_NAME_PREFIX)) return
+                val addr = try { device.address } catch (_: SecurityException) { return }
+                val bondState = try { device.bondState } catch (_: SecurityException) { BluetoothDevice.BOND_NONE }
+                Log.i(TAG, "discovered $addr name='$name' bond=$bondState")
+                if (bondState == BluetoothDevice.BOND_BONDED) {
+                    // Already bonded — the daemon-start dial loop in
+                    // rpc.ts has already kicked `connect` for this peer.
+                    return
+                }
+                val cooldownStarted = pairCooldown[addr]
+                if (cooldownStarted != null &&
+                    System.currentTimeMillis() - cooldownStarted < BOND_COOLDOWN_MS
+                ) {
+                    return
+                }
+                if (!bondInFlight.add(addr)) return
+                try {
+                    val ok = device.createBond()
+                    Log.i(TAG, "createBond($addr) -> $ok")
+                    if (!ok) bondInFlight.remove(addr)
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "createBond($addr) SecurityException: ${e.message}")
+                    bondInFlight.remove(addr)
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_FOUND)
+        @Suppress("UnspecifiedRegisterReceiverFlag")
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                activity.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                activity.registerReceiver(r, filter)
+            }
+            foundReceiver = r
+        } catch (e: Throwable) {
+            Log.w(TAG, "registerReceiver(found) failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Kick a single inquiry cycle and schedule the next restart. The
+     * scheduling is unconditional: even if the current call fails
+     * (BLUETOOTH_SCAN denied, adapter just turned off), we re-try
+     * after the interval to recover from transient adapter state.
+     *
+     * Skips the inquiry call (but still reschedules the next tick)
+     * when an outbound RFCOMM connect is in flight — see the comment
+     * on [outboundConnectsInFlight].
+     */
+    private fun kickDiscoveryCycle() {
+        if (outboundConnectsInFlight.get() > 0) {
+            Log.i(
+                TAG,
+                "startDiscovery() deferred — ${outboundConnectsInFlight.get()} outbound connect(s) in flight",
+            )
+            mainHandler.postDelayed(discoveryRestartRunnable, DISCOVERY_RESTART_INTERVAL_MS)
+            return
+        }
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            // Try again next tick.
+            mainHandler.postDelayed(discoveryRestartRunnable, DISCOVERY_RESTART_INTERVAL_MS)
+            return
+        }
+        try {
+            if (a.isDiscovering) {
+                a.cancelDiscovery()
+            }
+            val ok = a.startDiscovery()
+            Log.i(TAG, "startDiscovery() -> $ok")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "startDiscovery SecurityException: ${e.message}")
+        }
+        mainHandler.postDelayed(discoveryRestartRunnable, DISCOVERY_RESTART_INTERVAL_MS)
+    }
+
+    private fun restartDiscoveryIfActive() {
+        if (!discovering.get()) return
+        kickDiscoveryCycle()
+    }
+
+    /**
+     * After a successful pair the daemon-start dial loop has already
+     * fired and returned (or never fired because the device wasn't
+     * bonded at the time). Kick a fresh `connect()` for this address
+     * so the post-bond RFCOMM dial happens immediately.
+     */
+    private fun autoConnectAfterBond(address: String) {
+        val cfg = configPath
+        if (cfg == null) {
+            Log.w(TAG, "autoConnectAfterBond: no configPath set; skipping $address")
+            return
+        }
+        thread(start = true, isDaemon = true, name = "pim-bt-autoconnect:$address") {
+            outboundConnectsInFlight.incrementAndGet()
+            try {
+                val a = adapter() ?: return@thread
+                try { a.cancelDiscovery() } catch (_: SecurityException) {}
+                val device = try {
+                    a.getRemoteDevice(address)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "autoConnectAfterBond: invalid address $address: ${e.message}")
+                    return@thread
+                }
+                val sock = connectOnPimChannel(device)
+                    ?: dialUuid(device, SPP_UUID)
+                    ?: dialUuid(device, PIM_UUID)
+                if (sock == null) {
+                    Log.w(TAG, "autoConnectAfterBond: no RFCOMM dial path for $address")
+                    return@thread
+                }
+                try {
+                    sock.connect()
+                } catch (e: IOException) {
+                    Log.w(TAG, "autoConnectAfterBond: rfcomm connect $address failed: ${e.message}")
+                    try { sock.close() } catch (_: IOException) {}
+                    return@thread
+                }
+                val ok = handshakeAndBridge(sock, initiator = true)
+                Log.i(TAG, "autoConnectAfterBond: $address -> success=$ok")
+            } finally {
+                outboundConnectsInFlight.decrementAndGet()
+            }
+        }
+    }
+
+    /**
+     * Periodic sweep: dial every bonded `PIM-*` device that's not
+     * currently bridged. Fixes the "phone never reconnects after the
+     * remote daemon restarts" case where the existing connection dies
+     * (BT/TCP read returns 0), `BridgeSession.close` removes the entry
+     * from [activeBridges], and the JS-side dial loop already ran
+     * once at daemon-start. Without this sweep, recovery requires the
+     * user to manually toggle the daemon on the phone.
+     *
+     * Throttled per-address by [REDIAL_COOLDOWN_MS] so a slow peer
+     * doesn't get hammered. Skipped entirely while an outbound
+     * connect is in flight, mirroring the discovery-cycle gate that
+     * keeps BR/EDR inquiry out of the way of in-progress dials.
+     */
+    private fun tryReconnectAllBondedPim() {
+        if (!accepting.get()) return
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            mainHandler.postDelayed(
+                outboundReconnectRunnable,
+                OUTBOUND_RECONNECT_INTERVAL_MS,
+            )
+            return
+        }
+        val cfg = configPath
+        if (cfg == null) {
+            mainHandler.postDelayed(
+                outboundReconnectRunnable,
+                OUTBOUND_RECONNECT_INTERVAL_MS,
+            )
+            return
+        }
+        if (outboundConnectsInFlight.get() > 0) {
+            mainHandler.postDelayed(
+                outboundReconnectRunnable,
+                OUTBOUND_RECONNECT_INTERVAL_MS,
+            )
+            return
+        }
+        val bonded = try {
+            a.bondedDevices
+        } catch (e: SecurityException) {
+            Log.w(TAG, "tryReconnectAllBondedPim: bondedDevices SecurityException: ${e.message}")
+            mainHandler.postDelayed(
+                outboundReconnectRunnable,
+                OUTBOUND_RECONNECT_INTERVAL_MS,
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        for (d in bonded) {
+            val name = try { d.name ?: "" } catch (_: SecurityException) { "" }
+            if (!name.startsWith(PIM_NAME_PREFIX)) continue
+            val addr = try { d.address } catch (_: SecurityException) { continue }
+            if (activeBridges.containsKey(addr)) continue
+            val last = redialCooldown[addr] ?: 0L
+            if (now - last < REDIAL_COOLDOWN_MS) continue
+            redialCooldown[addr] = now
+            Log.i(TAG, "reconnect sweep: re-dialing $addr (no active bridge)")
+            autoConnectAfterBond(addr)
+            // Only one dial per sweep — autoConnectAfterBond spawns
+            // a thread that bumps outboundConnectsInFlight; running
+            // multiple in parallel would race on the BT controller.
+            break
+        }
+        mainHandler.postDelayed(outboundReconnectRunnable, OUTBOUND_RECONNECT_INTERVAL_MS)
+    }
+
     /**
      * Tear down the accept loop and every live bridge. After this
      * call returns the plugin is back to a clean state.
@@ -371,6 +911,23 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun stopAll(invoke: Invoke) {
         accepting.set(false)
+        discovering.set(false)
+        try { mainHandler.removeCallbacks(discoveryRestartRunnable) } catch (_: Exception) {}
+        try { mainHandler.removeCallbacks(outboundReconnectRunnable) } catch (_: Exception) {}
+        try { adapter()?.cancelDiscovery() } catch (_: SecurityException) {}
+        val fr = foundReceiver
+        foundReceiver = null
+        if (fr != null) {
+            try { activity.unregisterReceiver(fr) } catch (_: IllegalArgumentException) {}
+        }
+        val br = bondReceiver
+        bondReceiver = null
+        if (br != null) {
+            try { activity.unregisterReceiver(br) } catch (_: IllegalArgumentException) {}
+        }
+        bondInFlight.clear()
+        pairCooldown.clear()
+        redialCooldown.clear()
         try { serverSocket?.close() } catch (_: IOException) {}
         serverSocket = null
         acceptThread = null
@@ -378,6 +935,7 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             b.close()
         }
         bridges.clear()
+        activeBridges.clear()
         invoke.resolve()
     }
 
@@ -490,8 +1048,12 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             try { btSock.close() } catch (_: IOException) {}
             return
         }
+        val peerAddr = try { btSock.remoteDevice?.address ?: "" } catch (_: SecurityException) { "" }
         val session = BridgeSession(btSock, tcpSock, originLabel)
         bridges.add(session)
+        if (peerAddr.isNotEmpty()) {
+            activeBridges[peerAddr] = session
+        }
 
         // BT → TCP
         thread(start = true, isDaemon = true, name = "pim-bt-bridge-rx:$originLabel") {
@@ -510,6 +1072,13 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             } finally {
                 session.close()
                 bridges.remove(session)
+                if (peerAddr.isNotEmpty()) {
+                    // Only drop the address entry if THIS session is
+                    // still the one registered for it — a fresh
+                    // bridge for the same peer (e.g. simultaneous
+                    // re-dial) may have already replaced us.
+                    activeBridges.remove(peerAddr, session)
+                }
             }
         }
 
@@ -530,6 +1099,9 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             } finally {
                 session.close()
                 bridges.remove(session)
+                if (peerAddr.isNotEmpty()) {
+                    activeBridges.remove(peerAddr, session)
+                }
             }
         }
         Log.i(TAG, "bridge[$originLabel] up")

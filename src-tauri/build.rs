@@ -18,6 +18,9 @@ fn main() {
                     "stopAll",
                     "ensurePermissions",
                     "ensurePimName",
+                    "startDiscovery",
+                    "stopDiscovery",
+                    "requestDiscoverable",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         )
