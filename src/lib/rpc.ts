@@ -215,29 +215,56 @@ export async function startDaemon(): Promise<void> {
     // left alone.
     void invoke("plugin:pim-bluetooth|ensurePimName").catch(() => {});
     void invoke("plugin:pim-bluetooth|listenIncoming", { configPath }).catch(() => {});
-    invoke<Array<{ address: string; name: string }>>(
-      "plugin:pim-bluetooth|listBondedDevices",
-    )
-      .then((devices) => {
-        if (!Array.isArray(devices)) return;
-        for (const d of devices) {
-          if (typeof d?.name === "string" && d.name.startsWith("PIM-")) {
-            void invoke("plugin:pim-bluetooth|connect", {
-              address: d.address,
-              configPath,
-            })
-              .then((r) =>
-                console.info(`[pim-bt] connect ${d.address} -> ${JSON.stringify(r)}`),
-              )
-              .catch((e) =>
-                console.warn(`[pim-bt] connect ${d.address} failed: ${String(e)}`),
-              );
+    // Drive the already-bonded path so peers paired earlier still
+    // come up immediately on daemon start.
+    //
+    // Sequencing matters: BR/EDR inquiry (startDiscovery) disrupts
+    // in-flight RFCOMM connects on the same controller. We await
+    // every bonded-device connect attempt before kicking the
+    // discovery-and-pair loop so the existing peer-dial gets a clean
+    // BT controller, then the discovery loop can scan for new PIM-*
+    // peers. Reference:
+    // https://developer.android.com/develop/connectivity/bluetooth/transfer-data
+    // §"Connect as a client" — explicitly says cancel discovery before
+    // any connect attempt.
+    void (async () => {
+      try {
+        const devices = await invoke<Array<{ address: string; name: string }>>(
+          "plugin:pim-bluetooth|listBondedDevices",
+        );
+        if (Array.isArray(devices)) {
+          const pimPeers = devices.filter(
+            (d) => typeof d?.name === "string" && d.name.startsWith("PIM-"),
+          );
+          // Sequential, not parallel, so two BT dials don't race
+          // on the same controller. Each dial is short-lived
+          // (~1 s when the desktop is reachable; ~5 s timeout when
+          // not) so the user-perceived delay is bounded.
+          for (const d of pimPeers) {
+            try {
+              const r = await invoke("plugin:pim-bluetooth|connect", {
+                address: d.address,
+                configPath,
+              });
+              console.info(`[pim-bt] connect ${d.address} -> ${JSON.stringify(r)}`);
+            } catch (e) {
+              console.warn(`[pim-bt] connect ${d.address} failed: ${String(e)}`);
+            }
           }
         }
-      })
-      .catch((e) =>
-        console.warn(`[pim-bt] listBondedDevices failed: ${String(e)}`),
+      } catch (e) {
+        console.warn(`[pim-bt] listBondedDevices failed: ${String(e)}`);
+      }
+      // Discovery-and-auto-bond loop. Picks up any nearby PIM-* device
+      // that isn't bonded yet, pops the Android system pair dialog,
+      // and calls `connect` automatically once the bond completes.
+      // Pair sub-plan: `plans/android-port/phase-b-discovery-and-pair.md`.
+      // Fired AFTER bonded-device connects finish (above) so the BR/EDR
+      // inquiry doesn't disrupt those dials.
+      void invoke("plugin:pim-bluetooth|startDiscovery", { configPath }).catch(
+        (e) => console.warn(`[pim-bt] startDiscovery failed: ${String(e)}`),
       );
+    })();
     void invoke("plugin:pim-wifi-p2p|start").catch(() => {});
   }
   return invoke(CMD.startDaemon);
@@ -253,6 +280,7 @@ export async function startDaemon(): Promise<void> {
 export async function stopDaemon(): Promise<void> {
   if (typeof navigator !== "undefined" &&
       navigator.userAgent.toLowerCase().includes("android")) {
+    void invoke("plugin:pim-bluetooth|stopDiscovery").catch(() => {});
     void invoke("plugin:pim-bluetooth|stopAll").catch(() => {});
     void invoke("plugin:pim-wifi-p2p|stop").catch(() => {});
     void invoke("plugin:pim-vpn|stop").catch(() => {});
