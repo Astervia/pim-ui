@@ -9,7 +9,9 @@ import android.content.Intent
 import android.net.VpnService
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -58,6 +60,11 @@ class PimVpnService : VpnService() {
     private var pfd: ParcelFileDescriptor? = null
     private var daemonHandle: Long = 0L
     private var multicastLock: WifiManager.MulticastLock? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var discoveryProtectRunnable: Runnable? = null
+    /** True after a successful `protect()` call on the discovery fd. */
+    private var discoverySocketProtected: Boolean = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -173,12 +180,22 @@ class PimVpnService : VpnService() {
         if (daemonHandle == 0L) {
             Log.e(TAG, "nativeStart returned 0 — daemon failed to boot, see logcat")
             stopSelf()
-        } else {
-            Log.i(TAG, "daemon started, handle=$daemonHandle")
+            return
         }
+        Log.i(TAG, "daemon started, handle=$daemonHandle")
+
+        // Mark pim-discovery's UDP socket as VPN-bypassing so its
+        // 255.255.255.255 PIMD broadcasts go out via Wi-Fi / cellular
+        // rather than leaking onto the split-default routes that
+        // funnel internet traffic through the mesh. See
+        // [scheduleProtectDiscoverySocket].
+        scheduleProtectDiscoverySocket()
     }
 
     private fun stopDaemon() {
+        discoveryProtectRunnable?.let { mainHandler.removeCallbacks(it) }
+        discoveryProtectRunnable = null
+        discoverySocketProtected = false
         if (daemonHandle != 0L) {
             PimDaemon.nativeStop(daemonHandle)
             daemonHandle = 0L
@@ -193,6 +210,71 @@ class PimVpnService : VpnService() {
         pfd = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /**
+     * Schedule a poll that grabs `pim-discovery`'s UDP socket fd from
+     * the daemon as soon as it's bound, and calls `VpnService.protect`
+     * on it.
+     *
+     * After protect, the socket sends/receives via the underlying
+     * network (Wi-Fi / cellular) and bypasses our own VPN TUN —
+     * exactly what we want for PIMD broadcasts: they're LAN-local
+     * peer discovery, never internet payload, and should never go
+     * through the mesh's gateway.
+     *
+     * Bounded retry budget: discovery binds within milliseconds of
+     * `nativeStart` in practice, but on a slow first launch the
+     * daemon's tokio runtime can take a few seconds to get going.
+     * 30 retries × 500 ms = 15 s, after which we give up — the
+     * daemon's gateway-side non-unicast filter still catches the
+     * leak as defence-in-depth, just less efficient.
+     */
+    private fun scheduleProtectDiscoverySocket() {
+        if (discoverySocketProtected) return
+        val maxAttempts = 30
+        val intervalMs = 500L
+        val runnable = object : Runnable {
+            var attemptsLeft = maxAttempts
+            override fun run() {
+                if (daemonHandle == 0L || discoverySocketProtected) return
+                val fd = try {
+                    PimDaemon.nativeDiscoverySocketFd()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "nativeDiscoverySocketFd threw: ${e.message}")
+                    0
+                }
+                if (fd > 0) {
+                    val ok = try {
+                        this@PimVpnService.protect(fd)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "VpnService.protect($fd) threw: ${e.message}")
+                        false
+                    }
+                    if (ok) {
+                        discoverySocketProtected = true
+                        Log.i(TAG, "discovery socket protected: fd=$fd")
+                        return
+                    } else {
+                        Log.w(TAG, "VpnService.protect($fd) returned false")
+                        return
+                    }
+                }
+                attemptsLeft -= 1
+                if (attemptsLeft > 0) {
+                    mainHandler.postDelayed(this, intervalMs)
+                } else {
+                    Log.w(
+                        TAG,
+                        "gave up waiting for nativeDiscoverySocketFd (15s); " +
+                            "discovery may leak onto the mesh TUN " +
+                            "(gateway's non-unicast filter is the fallback)"
+                    )
+                }
+            }
+        }
+        discoveryProtectRunnable = runnable
+        mainHandler.post(runnable)
     }
 
     override fun onDestroy() {

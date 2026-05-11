@@ -98,4 +98,18 @@ object PimDaemon {
      * defaults (`1.1.1.1`, `1.0.0.1`, `8.8.8.8`).
      */
     external fun nativeRoutingConfig(configPath: String): String?
+
+    /**
+     * Return the bound `pim-discovery` UDP socket's raw fd, or `0`
+     * when discovery is disabled in pim.toml or the daemon hasn't
+     * started the discovery service yet.
+     *
+     * Polled by [PimVpnService] post-`nativeStart` so it can call
+     * `VpnService.protect(fd)` and mark the socket as "bypass our
+     * own VPN" — otherwise PIMD broadcasts to 255.255.255.255 leak
+     * onto the split-default routes that put internet traffic
+     * through the mesh, generating EACCES spam on the gateway and
+     * wasting battery routing local-LAN discovery through Bluetooth.
+     */
+    external fun nativeDiscoverySocketFd(): Int
 }
