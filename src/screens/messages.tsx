@@ -7,6 +7,7 @@
  */
 
 import { useMemo, useState } from "react";
+import { cn } from "@/lib/utils";
 import { CliPanel } from "@/components/brand/cli-panel";
 import { PeerList } from "@/components/conversations/peer-list";
 import { ConversationPane } from "@/components/conversations/conversation-pane";
@@ -114,19 +115,40 @@ export function MessagesScreen() {
           {subtitle}
         </p>
         <BroadcastControlPanel />
-        <div className="flex flex-1 min-h-0 border border-border bg-background">
-          <PeerList
-            conversations={merged}
-            selected={selected}
-            onSelect={setSelected}
-            discoveredIds={discoveredIds}
-          />
-          <ConversationPane
-            conversation={selectedConversation}
-            onConversationGone={(nodeId) => {
-              if (selected === nodeId) setSelected(null);
-            }}
-          />
+        {/* Two-pane on desktop, single-pane (with peer-list ↔ conversation
+            toggle) on mobile. The visibility classes ride on selection:
+            when a conversation is selected, the list collapses on mobile
+            so the conversation pane gets the full screen width. The
+            conversation pane gets a `[ ← ]` back button to return. */}
+        <div className="flex flex-1 min-h-0 flex-col md:flex-row border border-border bg-background">
+          <div
+            className={cn(
+              "flex flex-col min-h-0",
+              "md:flex md:max-w-[18rem]",
+              selected !== null && "hidden md:flex",
+            )}
+          >
+            <PeerList
+              conversations={merged}
+              selected={selected}
+              onSelect={setSelected}
+              discoveredIds={discoveredIds}
+            />
+          </div>
+          <div
+            className={cn(
+              "flex-1 flex flex-col min-w-0 min-h-0",
+              selected === null && "hidden md:flex",
+            )}
+          >
+            <ConversationPane
+              conversation={selectedConversation}
+              onBack={() => setSelected(null)}
+              onConversationGone={(nodeId) => {
+                if (selected === nodeId) setSelected(null);
+              }}
+            />
+          </div>
         </div>
         <p className="mt-3 text-[0.65rem] uppercase tracking-[0.18em] text-muted-foreground font-code">
           messages stored locally · identity is the peer's node_id, not its

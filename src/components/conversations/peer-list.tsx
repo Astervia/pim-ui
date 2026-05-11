@@ -47,8 +47,13 @@ export function PeerList({
       aria-label="conversation peers"
       className={cn(
         "font-code text-sm leading-[1.7]",
-        "border-r border-border bg-popover/40",
-        "min-w-[14rem] max-w-[18rem] flex flex-col",
+        "bg-popover/40 flex flex-col",
+        // Mobile: take the whole pane width so the list reads at a
+        // normal touch size; desktop: narrow sidebar.
+        "w-full md:min-w-[14rem] md:max-w-[18rem]",
+        // Mobile uses a bottom divider when the pane stacks above the
+        // conversation; desktop keeps the right-side divider.
+        "border-b border-border md:border-b-0 md:border-r",
       )}
     >
       <Section title="active" count={active.length}>
