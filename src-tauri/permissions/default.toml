@@ -21,6 +21,11 @@ permissions = [
   "allow-set-config-path-override",
   "allow-clear-config-path-override",
   "allow-bt-nap-preflight",
+  "allow-bt-discoverable-get",
+  "allow-bt-discoverable-set",
+  "allow-bluetooth-rfcomm-start",
+  "allow-bluetooth-rfcomm-stop",
+  "allow-bluetooth-rfcomm-snapshot",
 ]
 
 [[permission]]
@@ -112,3 +117,28 @@ commands.allow = ["clear_config_path_override"]
 identifier = "allow-bt-nap-preflight"
 description = "Linux-only BT NAP preflight RPC; honest 'unsupported' answer elsewhere."
 commands.allow = ["bt_nap_preflight"]
+
+[[permission]]
+identifier = "allow-bt-discoverable-get"
+description = "Read the local BT controller's discoverable / pairable state via bluetoothctl. Backs the dashboard 'Not discoverable' warning widget."
+commands.allow = ["bt_discoverable_get"]
+
+[[permission]]
+identifier = "allow-bt-discoverable-set"
+description = "Toggle the local BT controller's discoverable state via bluetoothctl. Bounded by BlueZ's DiscoverableTimeout (default 180s)."
+commands.allow = ["bt_discoverable_set"]
+
+[[permission]]
+identifier = "allow-bluetooth-rfcomm-start"
+description = "Spawn the macOS Swift sidecar that drives Classic-BT RFCOMM auto-discovery. macOS-only command; on other platforms the registered command does not exist and this permission is inert."
+commands.allow = ["bluetooth_rfcomm_start"]
+
+[[permission]]
+identifier = "allow-bluetooth-rfcomm-stop"
+description = "Tear down the macOS BT RFCOMM sidecar."
+commands.allow = ["bluetooth_rfcomm_stop"]
+
+[[permission]]
+identifier = "allow-bluetooth-rfcomm-snapshot"
+description = "Read the current macOS BT RFCOMM peers / pairables / attempts snapshot without subscribing to the event channel."
+commands.allow = ["bluetooth_rfcomm_snapshot"]
