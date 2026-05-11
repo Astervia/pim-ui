@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 
 /**
  * Foreground `VpnService` that owns the TUN fd and the in-process
@@ -42,6 +43,16 @@ class PimVpnService : VpnService() {
         const val ACTION_START = "org.astervia.pim.START"
         const val ACTION_STOP = "org.astervia.pim.STOP"
         const val EXTRA_CONFIG_PATH = "config_path"
+
+        /**
+         * Fallback DNS servers when `[routing].dns_servers` can't be
+         * read from pim.toml. Mirrors the kernel default in
+         * `pim_core::config::defaults::default_dns_servers`. Without a
+         * DNS pin on the VPN, disabling Wi-Fi tears the system
+         * resolver out from under apps even though the IP path through
+         * the mesh is live.
+         */
+        val FALLBACK_DNS_SERVERS = listOf("1.1.1.1", "1.0.0.1", "8.8.8.8")
     }
 
     private var pfd: ParcelFileDescriptor? = null
@@ -74,18 +85,62 @@ class PimVpnService : VpnService() {
                 return
             }
 
-        // Build the VPN: addAddress, addRoute, setMtu must be called
-        // on the Builder BEFORE establish() because Android freezes
-        // the config at that point. The values come from pim.toml's
-        // [interface] section but the daemon also accepts an "auto"
-        // mesh_ip and assigns one via IpAssign — for that case we
-        // pre-populate a placeholder /32 here and let the daemon
-        // re-establish the VPN once it learns its real address.
+        // Build the VPN: addAddress, addRoute, setMtu, addDnsServer
+        // must all be called on the Builder BEFORE establish() because
+        // Android freezes the config at that point. The TUN address
+        // comes from `PimDaemon.nativeRoutingConfig`, which derives it
+        // deterministically from the node's identity via
+        // `pim_core::derive_mesh_ipv4(self_id, mesh_ipv4_prefix)` —
+        // same value the daemon installs as `state.mesh_ipv4` at boot,
+        // so the TUN and the daemon agree from the first packet.
+        //
+        // Mesh subnet route (10.0.0.0/8) directs peer-to-peer mesh
+        // traffic through the TUN. Split-default routes (0.0.0.0/1 +
+        // 128.0.0.0/1) cover the entire IPv4 internet with a longer
+        // prefix than the system default `0.0.0.0/0`, so the device's
+        // internet traffic flows through the mesh — matching the
+        // Linux `route_installer`'s `ip route replace 0.0.0.0/1 via
+        // <gw_mesh_ip>` + `128.0.0.0/1` pair.
+        //
+        // DNS pin: `addDnsServer` for each `[routing].dns_servers`
+        // entry so Android's system resolver keeps working once the
+        // user disables Wi-Fi. Without this, the system loses its
+        // DHCP-derived nameserver, apps see "no internet" even though
+        // the IP path through the mesh is live (`ping 8.8.8.8` works,
+        // `curl gmail.com` doesn't).
+        //
+        // Caveat: VpnService.Builder is frozen at establish() so this
+        // is effectively "always route through mesh" for the lifetime
+        // of the daemon on Android — the UI's `route.set_split_default`
+        // toggle has no live effect here (it would on Linux).
+        val routing = readRoutingConfig(configPath)
+        if (routing.tunIp == null || routing.tunPrefix == null) {
+            Log.e(
+                TAG,
+                "nativeRoutingConfig did not return a derived mesh IP — " +
+                    "identity load failed? Cannot bring the VPN up."
+            )
+            stopSelf()
+            return
+        }
+        val tunIp = routing.tunIp
+        val tunPrefix = routing.tunPrefix
+        Log.i(TAG, "vpn tun address (derived from NodeId): $tunIp/$tunPrefix")
         val builder = Builder()
             .setSession("pim mesh")
-            .addAddress("10.0.0.0", 32)   // placeholder, replaced on IpAssign
+            .addAddress(tunIp, tunPrefix)
             .addRoute("10.0.0.0", 8)      // mesh subnet
+            .addRoute("0.0.0.0", 1)       // split-default low half
+            .addRoute("128.0.0.0", 1)     // split-default high half
             .setMtu(1400)
+        for (dns in routing.dnsServers) {
+            try {
+                builder.addDnsServer(dns)
+                Log.i(TAG, "vpn dns pin: $dns")
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "ignoring invalid dns server '$dns': ${e.message}")
+            }
+        }
 
         val pfd = builder.establish()
         if (pfd == null) {
@@ -146,6 +201,64 @@ class PimVpnService : VpnService() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Parsed view of the JNI `nativeRoutingConfig(configPath)` JSON.
+     * `tunIp`/`tunPrefix` are `null` only when the kernel-side
+     * derivation failed (e.g. corrupted identity file). In normal
+     * operation both are populated with the derived mesh IPv4
+     * address + prefix length.
+     */
+    private data class RoutingConfig(
+        val dnsServers: List<String>,
+        val tunIp: String?,
+        val tunPrefix: Int?,
+    )
+
+    private fun readRoutingConfig(configPath: String): RoutingConfig {
+        val json = try {
+            PimDaemon.nativeRoutingConfig(configPath)
+        } catch (e: Throwable) {
+            Log.w(TAG, "nativeRoutingConfig failed: ${e.message}")
+            null
+        }
+        if (json.isNullOrEmpty()) {
+            Log.i(TAG, "vpn config: nativeRoutingConfig empty, using fallbacks")
+            return RoutingConfig(FALLBACK_DNS_SERVERS, null, null)
+        }
+        return try {
+            val obj = JSONObject(json)
+            val dns = run {
+                val arr = obj.optJSONArray("dns_servers")
+                if (arr == null) {
+                    FALLBACK_DNS_SERVERS
+                } else {
+                    val out = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i, "")
+                        if (s.isNotEmpty()) out.add(s)
+                    }
+                    if (out.isEmpty()) {
+                        // Empty dns_servers explicitly opts out of DNS
+                        // management on Linux. We honour the same
+                        // opt-out here.
+                        Log.i(TAG, "vpn dns pin: opted out (empty dns_servers in config)")
+                        emptyList()
+                    } else {
+                        out
+                    }
+                }
+            }
+            val tunIp = obj.optString("tun_ip", "").takeIf { it.isNotEmpty() }
+            val tunPrefix = if (obj.has("tun_prefix") && !obj.isNull("tun_prefix")) {
+                obj.optInt("tun_prefix").takeIf { it in 0..32 }
+            } else null
+            RoutingConfig(dns, tunIp, tunPrefix)
+        } catch (e: Exception) {
+            Log.w(TAG, "parse routing config json failed: ${e.message}")
+            RoutingConfig(FALLBACK_DNS_SERVERS, null, null)
+        }
+    }
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

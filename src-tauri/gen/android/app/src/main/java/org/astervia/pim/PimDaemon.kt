@@ -80,4 +80,22 @@ object PimDaemon {
      * path has the same guard).
      */
     external fun nativeNotifyRfcommPeerDiscovered(peerNodeIdHex: String)
+
+    /**
+     * Read the daemon's routing knobs from [configPath] (`[routing]`
+     * section) and return them as a JSON string:
+     * `{"dns_servers":["1.1.1.1","1.0.0.1","8.8.8.8"]}`.
+     *
+     * Used by [PimVpnService] to feed `VpnService.Builder.addDnsServer`
+     * and decide whether to add the split-default `0.0.0.0/1` +
+     * `128.0.0.0/1` routes before `establish()` freezes the VPN config.
+     * The Linux-side `route_installer` does this dynamically with
+     * `resolvectl dns` + `ip route replace`; on Android the config is
+     * locked at establish time so we read it once at start.
+     *
+     * Returns null on any failure (missing pim.toml, malformed
+     * `[routing]` section); callers fall back to the kernel-side
+     * defaults (`1.1.1.1`, `1.0.0.1`, `8.8.8.8`).
+     */
+    external fun nativeRoutingConfig(configPath: String): String?
 }
