@@ -11,6 +11,12 @@
 //! own `DiscoverableTimeout` (default 180 s) bounds the exposure
 //! window.
 //!
+//! A `persistent` flag on `bt_discoverable_set` switches the timeout
+//! to `0` (no auto-off) for use cases where the operator is walking
+//! around hunting new peers and wants the adapter to stay advertised
+//! until they explicitly turn it off. The UI is responsible for
+//! making the trade-off legible; this layer just shells the call.
+//!
 //! macOS / Windows are not supported here — macOS has its own
 //! IOBluetooth-based sidecar (`pim-bt-rfcomm-mac`) which handles
 //! discovery via paired-device polling, and the Windows daemon doesn't
@@ -134,8 +140,23 @@ fn get_linux() -> BtDiscoverableState {
     }
 }
 
+/// BlueZ's documented default `DiscoverableTimeout` (seconds). Used
+/// when the operator un-pins so the next un-pinned grant reverts to
+/// the safe-by-default exposure window.
 #[cfg(target_os = "linux")]
-fn set_linux(enable: bool) -> Result<BtDiscoverableState, String> {
+const DEFAULT_DISCOVERABLE_TIMEOUT_S: &str = "180";
+
+#[cfg(target_os = "linux")]
+fn set_linux(enable: bool, persistent: bool) -> Result<BtDiscoverableState, String> {
+    // Apply timeout BEFORE flipping discoverable so BlueZ sees the
+    // intended duration when the scan-mode change takes effect — the
+    // other order would briefly advertise with the previous timeout.
+    let timeout = if persistent {
+        "0"
+    } else {
+        DEFAULT_DISCOVERABLE_TIMEOUT_S
+    };
+    run_bluetoothctl(&["discoverable-timeout", timeout])?;
     let arg = if enable { "on" } else { "off" };
     run_bluetoothctl(&["discoverable", arg])?;
     Ok(get_linux())
@@ -178,12 +199,21 @@ pub async fn bt_discoverable_get() -> Result<BtDiscoverableState, String> {
 
 /// Toggle discoverable on or off via `bluetoothctl`. Returns the
 /// fresh state so the UI can refresh without a second round-trip.
+///
+/// `persistent = Some(true)` pins `DiscoverableTimeout` to `0`
+/// (advertise until explicitly turned off) — used for the dashboard's
+/// "Stay discoverable" mode when the operator is roaming for new
+/// peers. Defaults to `false` (BlueZ's 180 s window) so the privacy
+/// stance documented at the top of this file remains the default.
 #[tauri::command]
 #[allow(unused_variables)]
-pub async fn bt_discoverable_set(enable: bool) -> Result<BtDiscoverableState, String> {
+pub async fn bt_discoverable_set(
+    enable: bool,
+    persistent: Option<bool>,
+) -> Result<BtDiscoverableState, String> {
     #[cfg(target_os = "linux")]
     {
-        set_linux(enable)
+        set_linux(enable, persistent.unwrap_or(false))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -228,6 +258,20 @@ mod tests {
         let state = parse_show("");
         assert!(state.discoverable.is_none());
         assert!(state.pairable.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parse_show_extracts_zero_timeout_as_pinned() {
+        // BlueZ formats DiscoverableTimeout=0 as "0x00000000 (0)".
+        // The widget treats Some(0) as "pinned, no auto-off" — the
+        // contract this test guards.
+        let sample = "\tDiscoverable: yes\n\
+                      \tDiscoverableTimeout: 0x00000000 (0)\n\
+                      \tPairable: yes\n";
+        let state = parse_show(sample);
+        assert_eq!(state.discoverable, Some(true));
+        assert_eq!(state.discoverable_timeout_seconds, Some(0));
     }
 
     #[cfg(not(target_os = "linux"))]

@@ -13,10 +13,11 @@
  * Renders nothing on macOS / Windows (the Tauri command returns
  * `supported: false` and the Mac flow uses paired-list polling).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CliPanel } from "@/components/brand/cli-panel";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 
 interface DiscoverableState {
   supported: boolean;
@@ -42,7 +43,12 @@ export function BluetoothDiscoverabilityWidget({
   const [state, setState] = useState<DiscoverableState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Whether the next "Become discoverable" click should pin the
+  // adapter open (DiscoverableTimeout=0). UI-local only — the
+  // adapter's actual state is the source of truth, polled below.
+  const [pinNext, setPinNext] = useState(false);
   const mounted = useRef(true);
+  const pinSwitchId = useId();
 
   const refresh = useCallback(async () => {
     try {
@@ -67,11 +73,12 @@ export function BluetoothDiscoverabilityWidget({
   }, [refresh]);
 
   const toggle = useCallback(
-    async (enable: boolean) => {
+    async (enable: boolean, persistent: boolean) => {
       setBusy(true);
       try {
         const next = await invoke<DiscoverableState>("bt_discoverable_set", {
           enable,
+          persistent,
         });
         if (mounted.current) {
           setState(next);
@@ -95,13 +102,21 @@ export function BluetoothDiscoverabilityWidget({
   const discoverable = state?.discoverable ?? null;
   const timeout = state?.discoverable_timeout_seconds ?? null;
   const alias = state?.controller_alias ?? null;
+  // BlueZ reports timeout=0 when DiscoverableTimeout was set to 0
+  // ("no auto-off"). Treat that as the "pinned" mode regardless of
+  // who set it (us, another bluetoothctl session, or a leftover from
+  // a previous run).
+  const pinned = discoverable === true && timeout === 0;
   const badge = (() => {
     if (state === null) return { label: "CHECKING", variant: "muted" as const };
     if (state.discoverable === null) {
       return { label: "UNKNOWN", variant: "muted" as const };
     }
     if (state.discoverable === true) {
-      return { label: "DISCOVERABLE", variant: "default" as const };
+      return {
+        label: pinned ? "DISCOVERABLE · PINNED" : "DISCOVERABLE",
+        variant: "default" as const,
+      };
     }
     return { label: "NOT DISCOVERABLE", variant: "muted" as const };
   })();
@@ -137,13 +152,34 @@ export function BluetoothDiscoverabilityWidget({
               <Button
                 size="sm"
                 disabled={busy || state === null}
-                onClick={() => void toggle(true)}
+                onClick={() => void toggle(true, pinNext)}
               >
-                Become discoverable
+                {pinNext ? "Become discoverable (pinned)" : "Become discoverable"}
               </Button>
               <span className="text-foreground/45">
-                bounded by BlueZ DiscoverableTimeout (default 180s).
+                {pinNext
+                  ? "no auto-off — explicitly stop when done."
+                  : "bounded by BlueZ DiscoverableTimeout (default 180s)."}
               </span>
+            </div>
+            <div className="flex items-start gap-2 pt-1">
+              <Switch
+                id={pinSwitchId}
+                checked={pinNext}
+                onCheckedChange={setPinNext}
+                disabled={busy}
+              />
+              <label
+                htmlFor={pinSwitchId}
+                className="text-foreground/70 select-none"
+              >
+                Stay discoverable
+                <span className="block text-foreground/45">
+                  Pins DiscoverableTimeout to 0 — anyone in BT range can
+                  attempt to bond while it's on. Use only when you're
+                  actively roaming for new peers.
+                </span>
+              </label>
             </div>
           </div>
         )}
@@ -151,19 +187,32 @@ export function BluetoothDiscoverabilityWidget({
           <div className="flex flex-col gap-2">
             <p className="text-foreground/75">
               Advertising
-              {timeout !== null && timeout > 0
-                ? ` for up to ${timeout}s, then auto-off`
-                : " (no timeout)"}.
+              {pinned
+                ? " (pinned — no auto-off)"
+                : timeout !== null && timeout > 0
+                  ? ` for up to ${timeout}s, then auto-off`
+                  : " (no timeout)"}
+              .
             </p>
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
                 variant="secondary"
                 disabled={busy}
-                onClick={() => void toggle(false)}
+                onClick={() => void toggle(false, false)}
               >
                 Stop being discoverable
               </Button>
+              {!pinned && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void toggle(true, true)}
+                >
+                  Pin open
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
