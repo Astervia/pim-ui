@@ -46,9 +46,7 @@ pub fn run() {
         builder = builder
             .plugin(tauri::plugin::Builder::<tauri::Wry>::new("pim-vpn").build())
             .plugin(tauri::plugin::Builder::<tauri::Wry>::new("pim-bluetooth").build())
-            .plugin(
-                tauri::plugin::Builder::<tauri::Wry>::new("pim-wifi-p2p").build(),
-            );
+            .plugin(tauri::plugin::Builder::<tauri::Wry>::new("pim-wifi-p2p").build());
     }
     builder
         .manage(daemon::DaemonConnection::new())

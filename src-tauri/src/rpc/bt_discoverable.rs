@@ -84,9 +84,11 @@ fn parse_show(stdout: &str) -> BtDiscoverableState {
             pairable = parse_yes_no(v);
         } else if let Some(v) = line.strip_prefix("DiscoverableTimeout:") {
             // Format example: "0x000000b4 (180)"
-            timeout = v
-                .split_whitespace()
-                .find_map(|tok| tok.trim_matches(|c: char| c == '(' || c == ')').parse::<u32>().ok());
+            timeout = v.split_whitespace().find_map(|tok| {
+                tok.trim_matches(|c: char| c == '(' || c == ')')
+                    .parse::<u32>()
+                    .ok()
+            });
         } else if let Some(v) = line.strip_prefix("Alias:") {
             alias = Some(v.trim().to_string());
         }
