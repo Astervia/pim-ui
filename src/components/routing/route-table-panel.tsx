@@ -103,8 +103,8 @@ export function RouteTablePanel({
       <div
         role="presentation"
         className={cn(
-          "grid grid-cols-[2ch_minmax(20ch,1fr)_14ch_5ch_8ch]",
-          "gap-x-3 px-4 pb-2 mb-1 border-b border-border",
+          "grid grid-cols-[2ch_minmax(12ch,1fr)_10ch_4ch_6ch] md:grid-cols-[2ch_minmax(20ch,1fr)_14ch_5ch_8ch]",
+          "gap-x-2 md:gap-x-3 px-3 md:px-4 pb-2 mb-1 border-b border-border",
           "font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground",
         )}
       >
@@ -131,8 +131,8 @@ export function RouteTablePanel({
               <li
                 key={`${r.destination}-${i}`}
                 className={cn(
-                  "grid grid-cols-[2ch_minmax(20ch,1fr)_14ch_5ch_8ch]",
-                  "gap-x-3 px-4 py-2 font-code text-sm items-center",
+                  "grid grid-cols-[2ch_minmax(12ch,1fr)_10ch_4ch_6ch] md:grid-cols-[2ch_minmax(20ch,1fr)_14ch_5ch_8ch]",
+                  "gap-x-2 md:gap-x-3 px-3 md:px-4 py-2 font-code text-sm items-center",
                 )}
               >
                 <span

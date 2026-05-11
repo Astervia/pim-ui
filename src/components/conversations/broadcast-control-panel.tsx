@@ -195,7 +195,7 @@ export function BroadcastControlPanel() {
         onClick={() => setExpanded((s) => !s)}
         aria-expanded={expanded}
         className={cn(
-          "w-full flex items-center gap-3 px-3 py-1.5 text-left",
+          "w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-left",
           "uppercase tracking-[0.18em] text-muted-foreground",
           "hover:text-foreground transition-colors duration-100 ease-linear",
         )}

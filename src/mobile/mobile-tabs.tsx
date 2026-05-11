@@ -123,9 +123,16 @@ export function MobileTabs() {
       </nav>
 
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent side="bottom">
+        {/* `max-h-[85vh]` + scrollable list so the last entry isn't
+            clipped under the bottom-nav on shorter phones. Default
+            shadcn SheetContent has no height bound and pushes content
+            past the viewport when it doesn't fit. */}
+        <SheetContent
+          side="bottom"
+          className="max-h-[85vh] flex flex-col"
+        >
           <SheetTitle>More</SheetTitle>
-          <ul className="flex flex-col">
+          <ul className="flex flex-col overflow-y-auto min-h-0 -mx-6 px-6 pb-[env(safe-area-inset-bottom)]">
             {MORE_ITEMS.map((m) => {
               const isActive = active === m.id;
               return (

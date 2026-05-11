@@ -27,11 +27,18 @@ export interface ConversationPaneProps {
   /** Called after a destructive action (delete-history / forget-peer
    *  with wipe) so the parent can drop its selected state. */
   onConversationGone?: (peerNodeId: string) => void;
+  /**
+   * Mobile back affordance — when set, the header renders a `[ ← ]`
+   * button that returns to the peer list. Hidden on desktop because
+   * the two-pane layout keeps the list visible at all times.
+   */
+  onBack?: () => void;
 }
 
 export function ConversationPane({
   conversation,
   onConversationGone,
+  onBack,
 }: ConversationPaneProps) {
   const peerId = conversation?.peer_node_id ?? null;
   const messages = useMessageHistory(peerId);
@@ -133,8 +140,12 @@ export function ConversationPane({
   }, [conversation]);
 
   if (conversation === null) {
+    // The mobile layout already hides this pane when no peer is
+    // selected (only the list renders), so this empty-state copy is
+    // desktop-only — `hidden md:flex` keeps it off the phone where
+    // the "select a peer on the left" hint would be a lie.
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div className="hidden md:flex flex-1 items-center justify-center">
         <p className="text-sm text-muted-foreground font-code">
           ── select a peer on the left, or invite someone from the dashboard ──
         </p>
@@ -146,6 +157,17 @@ export function ConversationPane({
     <div className="flex-1 flex flex-col min-w-0 min-h-0">
       <header className="px-4 py-2 border-b border-border bg-popover/40 font-code">
         <div className="flex items-center gap-2 text-sm">
+          {onBack !== undefined && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="back to peer list"
+              title="back to peer list"
+              className="md:hidden font-mono text-[11px] uppercase tracking-wider text-text-secondary hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
+            >
+              [ ← ]
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIdentityOpen(true)}

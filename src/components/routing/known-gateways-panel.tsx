@@ -81,8 +81,8 @@ export function KnownGatewaysPanel({
           <div
             role="presentation"
             className={cn(
-              "grid grid-cols-[2ch_14ch_minmax(0,1fr)_minmax(14ch,18ch)]",
-              "gap-x-3 px-4 pb-2 mb-1 border-b border-border",
+              "grid grid-cols-[2ch_minmax(8ch,14ch)_minmax(0,1fr)_minmax(10ch,18ch)]",
+              "gap-x-2 md:gap-x-3 px-3 md:px-4 pb-2 mb-1 border-b border-border",
               "font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground",
             )}
           >
@@ -104,8 +104,8 @@ export function KnownGatewaysPanel({
                 <li
                   key={g.node_id}
                   className={cn(
-                    "grid grid-cols-[2ch_14ch_minmax(0,1fr)_minmax(14ch,18ch)]",
-                    "gap-x-3 px-4 py-2 font-code text-sm items-center",
+                    "grid grid-cols-[2ch_minmax(8ch,14ch)_minmax(0,1fr)_minmax(10ch,18ch)]",
+                    "gap-x-2 md:gap-x-3 px-3 md:px-4 py-2 font-code text-sm items-center",
                   )}
                 >
                   <span
@@ -134,7 +134,10 @@ export function KnownGatewaysPanel({
                   <span className="flex items-center gap-2 min-w-0 text-text-secondary">
                     <span className="truncate">{reachLabel}</span>
                     {g.selected === true ? (
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-primary border border-primary/60 px-1 py-px shrink-0">
+                      // Hidden on mobile to give the reach text its
+                      // column width back; the ◆ marker in column 1
+                      // already conveys "this is the selected gateway".
+                      <span className="hidden md:inline-flex items-center font-mono text-[10px] uppercase tracking-wider text-primary border border-primary/60 px-1 py-px shrink-0">
                         selected
                       </span>
                     ) : null}
