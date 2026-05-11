@@ -4,7 +4,7 @@
  *
  * Stepping-stone for v1.1 multi-hop messaging: until the daemon exposes
  * x25519 pubkeys and a peers.import_identity RPC, two parties can already
- * exchange node_id + mesh_ip via Signal/email/QR through this card.
+ * exchange node_id + mesh_ipv4/v6 via Signal/email/QR through this card.
  *
  * For peers without a live PeerSummary (offline / known-only conversations)
  * the card falls back to ConversationSummary fields and renders the
@@ -42,7 +42,7 @@ function buildShareableCard(
   return buildIdentityCardText({
     name: peer?.label ?? conversation.name,
     nodeId: conversation.peer_node_id,
-    meshIp: peer?.mesh_ip ?? null,
+    meshIp: peer?.mesh_ipv4 ?? null,
     x25519Pubkey: peer?.x25519_pubkey ?? conversation.x25519_pubkey ?? null,
   });
 }
@@ -67,7 +67,8 @@ export function PeerIdentityCard({
   const aliveSince =
     useDaemonState().snapshot.peerFirstSeenAt[peer?.node_id ?? ""] ?? null;
   const displayName = peer?.label ?? conversation.name;
-  const meshIpValue = peer === null ? "—" : peer.mesh_ip;
+  const meshIpv4Value = peer === null ? "—" : peer.mesh_ipv4;
+  const meshIpv6Value = peer === null ? "—" : peer.mesh_ipv6;
   const hopsValue = peer === null ? "—" : String(peer.route_hops);
   const transportValue = peer === null ? "—" : peer.transport;
   const x25519Value =
@@ -94,8 +95,13 @@ export function PeerIdentityCard({
             valueClassName="break-all"
           />
           <KvRow
-            label="mesh_ip"
-            value={meshIpValue}
+            label="mesh_ipv4"
+            value={meshIpv4Value}
+            copyable={peer !== null}
+          />
+          <KvRow
+            label="mesh_ipv6"
+            value={meshIpv6Value}
             copyable={peer !== null}
           />
           <KvRow label="hops" value={hopsValue} />

@@ -39,7 +39,7 @@ export function MyIdentityCard({ open, onOpenChange }: MyIdentityCardProps) {
     return buildIdentityCardText({
       name: status.node,
       nodeId: status.node_id,
-      meshIp: status.mesh_ip,
+      meshIp: status.mesh_ipv4 ?? status.mesh_ip,
       x25519Pubkey: status.x25519_pubkey,
     });
   }, [status]);
@@ -76,7 +76,14 @@ export function MyIdentityCard({ open, onOpenChange }: MyIdentityCardProps) {
               copyable
               valueClassName="break-all"
             />
-            <KvRow label="mesh_ip" value={status.mesh_ip} copyable />
+            <KvRow
+              label="mesh_ipv4"
+              value={status.mesh_ipv4 ?? status.mesh_ip}
+              copyable
+            />
+            {status.mesh_ipv6 !== undefined ? (
+              <KvRow label="mesh_ipv6" value={status.mesh_ipv6} copyable />
+            ) : null}
             <KvRow
               label="x25519"
               value={status.x25519_pubkey}

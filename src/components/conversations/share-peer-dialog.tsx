@@ -63,7 +63,10 @@ function fromPeerSummary(p: PeerSummary): ShareCandidate {
     nodeId: p.node_id,
     nodeIdShort: p.node_id_short,
     name: p.label ?? p.node_id_short,
-    meshIp: p.mesh_ip || null,
+    // Prefer the derived IPv4 (a real mesh address). The legacy
+    // `mesh_ip` field still ships on the wire but actually carries
+    // the transport socket — useless as a mesh identifier.
+    meshIp: p.mesh_ipv4 ?? null,
     x25519Pubkey: p.x25519_pubkey,
     online: p.state === "active" || p.state === "relayed",
   };

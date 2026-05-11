@@ -5,14 +5,15 @@
  * Linux/macOS TUN device that carries mesh IP traffic.
  *
  * Fields (verbatim daemon wire names):
- *   - interface.name       (text)
- *   - interface.mtu        (number, min 576 max 9216)
- *   - interface.mesh_ip    (text — "auto" or IPv4 CIDR)
- *   - interface.mesh_ipv6  (text, optional IPv6 ULA — empty disables)
+ *   - interface.name              (text)
+ *   - interface.mtu               (number, min 576 max 9216)
+ *   - interface.mesh_ipv4_prefix  (text, CIDR — host bits derived from NodeId)
+ *   - interface.mesh_ipv6_prefix  (text, CIDR — host bits derived from NodeId)
  *
- * On macOS the daemon rejects non-`utun*` names; on Linux the kernel
- * creates the device verbatim. We surface the wire path verbatim and
- * let the daemon's dry-run validation reject invalid inputs.
+ * The per-node mesh IPv4 / IPv6 are derived from this node's NodeId
+ * inside the configured prefixes; there is no editable address field.
+ * The current derived values come back from `status.mesh_ipv4` /
+ * `status.mesh_ipv6` and are surfaced read-only below the form.
  */
 
 import { useEffect, useMemo } from "react";
@@ -31,6 +32,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { getPath } from "@/lib/config/assemble-toml";
+import { useDaemonState } from "@/hooks/use-daemon-state";
 import { usePendingRestart } from "@/hooks/use-pending-restart";
 import { useSectionRawWins } from "@/hooks/use-section-raw-wins";
 import { useSectionSave } from "@/hooks/use-section-save";
@@ -39,8 +41,8 @@ import { useSettingsConfig } from "@/hooks/use-settings-config";
 interface InterfaceValues {
   name: string;
   mtu: string;
-  mesh_ip: string;
-  mesh_ipv6: string;
+  mesh_ipv4_prefix: string;
+  mesh_ipv6_prefix: string;
 }
 
 export interface InterfaceSectionProps {
@@ -57,8 +59,8 @@ function asString(v: unknown, fallback = ""): string {
 const FIELD_KEY_MAP = {
   name: "interface.name",
   mtu: "interface.mtu",
-  mesh_ip: "interface.mesh_ip",
-  mesh_ipv6: "interface.mesh_ipv6",
+  mesh_ipv4_prefix: "interface.mesh_ipv4_prefix",
+  mesh_ipv6_prefix: "interface.mesh_ipv6_prefix",
 } as const;
 
 type LocalKey = keyof typeof FIELD_KEY_MAP;
@@ -67,14 +69,15 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
   const { base } = useSettingsConfig();
   const { rawWins } = useSectionRawWins("interface");
   const { fields: pendingFields } = usePendingRestart("interface");
+  const status = useDaemonState().snapshot.status;
 
   const defaults = useMemo<InterfaceValues>(() => {
     const b = base ?? {};
     return {
       name: asString(getPath(b, "interface.name")),
       mtu: asString(getPath(b, "interface.mtu")),
-      mesh_ip: asString(getPath(b, "interface.mesh_ip")),
-      mesh_ipv6: asString(getPath(b, "interface.mesh_ipv6")),
+      mesh_ipv4_prefix: asString(getPath(b, "interface.mesh_ipv4_prefix")),
+      mesh_ipv6_prefix: asString(getPath(b, "interface.mesh_ipv6_prefix")),
     };
   }, [base]);
 
@@ -88,10 +91,12 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
     const payload: Record<string, unknown> = {
       "interface.name": values.name,
       "interface.mtu": Number.isFinite(mtuNum) ? mtuNum : values.mtu,
-      "interface.mesh_ip": values.mesh_ip,
     };
-    if (values.mesh_ipv6.trim() !== "") {
-      payload["interface.mesh_ipv6"] = values.mesh_ipv6;
+    if (values.mesh_ipv4_prefix.trim() !== "") {
+      payload["interface.mesh_ipv4_prefix"] = values.mesh_ipv4_prefix;
+    }
+    if (values.mesh_ipv6_prefix.trim() !== "") {
+      payload["interface.mesh_ipv6_prefix"] = values.mesh_ipv6_prefix;
     }
     return payload;
   };
@@ -118,8 +123,8 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
   const summary = (
     <span className="font-mono text-xs text-muted-foreground">
       {watched.name === "" ? "—" : watched.name} · mtu{" "}
-      {watched.mtu === "" ? "—" : watched.mtu} · mesh{" "}
-      {watched.mesh_ip === "" ? "—" : watched.mesh_ip}
+      {watched.mtu === "" ? "—" : watched.mtu} · v4{" "}
+      {watched.mesh_ipv4_prefix === "" ? "(default)" : watched.mesh_ipv4_prefix}
     </span>
   );
 
@@ -133,6 +138,9 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
   const onSave = (): void => {
     void form.handleSubmit((values) => save(composePayload(values)))();
   };
+
+  const derivedV4 = status?.mesh_ipv4 ?? status?.mesh_ip ?? "—";
+  const derivedV6 = status?.mesh_ipv6 ?? "—";
 
   return (
     <CollapsibleCliPanel
@@ -209,26 +217,27 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
 
           <FormField
             control={form.control}
-            name="mesh_ip"
+            name="mesh_ipv4_prefix"
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="flex items-center gap-2">
-                  <span>Mesh IPv4 address</span>
-                  <WireNameTooltip wireName="interface.mesh_ip" />
+                  <span>Mesh IPv4 prefix</span>
+                  <WireNameTooltip wireName="interface.mesh_ipv4_prefix" />
                 </FormLabel>
                 <FormControl>
                   <Input
                     type="text"
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder='"auto" or 10.77.0.100/24'
+                    placeholder="10.77.0.0/16 (default — leave blank to use)"
                     {...field}
                   />
                 </FormControl>
                 <p className="font-mono text-xs text-muted-foreground">
-                  Use a CIDR like <code>10.77.0.100/24</code> for
-                  predictable labs, or <code>auto</code> to request an
-                  address from a reachable gateway.
+                  Mesh IPv4 prefix shared by every node in this mesh. Each
+                  node's host bits inside this prefix are derived from its
+                  NodeId — no manual address. Widen to /14 if a small mesh
+                  hits the /16 birthday-bound (≈300 nodes for 50%).
                 </p>
                 <FormMessage />
               </FormItem>
@@ -237,30 +246,49 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
 
           <FormField
             control={form.control}
-            name="mesh_ipv6"
+            name="mesh_ipv6_prefix"
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="flex items-center gap-2">
-                  <span>Mesh IPv6 ULA (optional)</span>
-                  <WireNameTooltip wireName="interface.mesh_ipv6" />
+                  <span>Mesh IPv6 prefix</span>
+                  <WireNameTooltip wireName="interface.mesh_ipv6_prefix" />
                 </FormLabel>
                 <FormControl>
                   <Input
                     type="text"
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder="fd77::10/64 — leave empty for IPv4-only"
+                    placeholder="fd77::/64 (default — leave blank to use)"
                     {...field}
                   />
                 </FormControl>
                 <p className="font-mono text-xs text-muted-foreground">
-                  Optional static IPv6 ULA on the mesh TUN. Empty
-                  disables IPv6 on the interface.
+                  Mesh IPv6 prefix. /64 is collision-free at PIM scale.
                 </p>
                 <FormMessage />
               </FormItem>
             )}
           />
+
+          <div className="flex flex-col gap-1 border-t border-border pt-3">
+            <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              derived addresses (read-only)
+            </p>
+            <p className="font-mono text-xs">
+              <span className="text-muted-foreground">mesh_ipv4 · </span>
+              <span>{derivedV4}</span>
+            </p>
+            <p className="font-mono text-xs">
+              <span className="text-muted-foreground">mesh_ipv6 · </span>
+              <span>{derivedV6}</span>
+            </p>
+            <p className="font-mono text-xs text-muted-foreground">
+              These are computed as <code>derive_mesh_ipv4(self_id, prefix)</code>
+              {" "}/{" "}
+              <code>derive_mesh_ipv6(self_id, prefix)</code> at boot. They
+              stay stable for the lifetime of this node's identity key.
+            </p>
+          </div>
         </div>
 
         <SectionSaveFooter
@@ -269,7 +297,7 @@ export function InterfaceSection({ open, onOpenChange }: InterfaceSectionProps) 
           onSave={onSave}
           onDiscard={() => form.reset()}
           dirtyFieldCount={Object.keys(form.formState.dirtyFields).length}
-          />
+        />
       </Form>
     </CollapsibleCliPanel>
   );

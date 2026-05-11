@@ -69,7 +69,7 @@ function resolveRoute(peer: PeerSummary): string {
   if (peer.route_hops > 1) {
     return `via relay · ${peer.route_hops} hops`;
   }
-  return `${peer.transport} · ${peer.mesh_ip}`;
+  return `${peer.transport} · ${peer.transport_addr}`;
 }
 
 export function PeerRow({ peer, onSelect }: PeerRowProps) {
@@ -186,7 +186,7 @@ export function PeerRow({ peer, onSelect }: PeerRowProps) {
             {peer.route_hops > 1 ? (
               <>
                 <span>·</span>
-                <span>address {peer.mesh_ip}</span>
+                <span>address {peer.transport_addr}</span>
               </>
             ) : null}
           </div>

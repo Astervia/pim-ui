@@ -191,7 +191,9 @@ export function PeerDetailSheet() {
 
         <Section title="identity">
           <KvRow label="node_id" value={peer.node_id} copyable />
-          <KvRow label="mesh_ip" value={peer.mesh_ip} />
+          <KvRow label="mesh_ipv4" value={peer.mesh_ipv4} copyable />
+          <KvRow label="mesh_ipv6" value={peer.mesh_ipv6} copyable />
+          <KvRow label="transport_addr" value={peer.transport_addr} />
           <KvRow label="label" value={labelValue} />
         </Section>
 

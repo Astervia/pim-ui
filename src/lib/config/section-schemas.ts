@@ -55,8 +55,8 @@ export const SECTION_SCHEMAS: Readonly<Record<SectionId, SectionSchema>> = {
     tomlKeys: [
       "interface.name",
       "interface.mtu",
-      "interface.mesh_ip",
-      "interface.mesh_ipv6",
+      "interface.mesh_ipv4_prefix",
+      "interface.mesh_ipv6_prefix",
     ],
   },
   discovery: {
