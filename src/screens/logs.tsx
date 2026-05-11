@@ -45,7 +45,6 @@ import {
 } from "@/hooks/use-logs-stream";
 import { useFilteredLogs, useLogFilters } from "@/hooks/use-log-filters";
 import { useDaemonState } from "@/hooks/use-daemon-state";
-import { ScreenContainer } from "@/components/shell/screen-container";
 import type { BadgeVariant } from "@/components/ui/badge";
 
 interface BadgeSpec {
@@ -159,8 +158,8 @@ export function LogsScreen() {
     daemonSnapshot.state !== "running" || hasError === true;
 
   return (
-    <ScreenContainer density="wide">
-      <CliPanel title="logs" status={badge}>
+    <div className="flex flex-col gap-3 flex-1 min-h-0">
+      <CliPanel title="logs" status={badge} fill>
         {/* Status strip — counts + buffer state. Always visible. */}
         <div className="flex items-center justify-between flex-wrap gap-3 px-4 pt-3 pb-1 font-code text-[11px]">
           <div className="flex items-center gap-3 text-text-secondary">
@@ -225,6 +224,6 @@ export function LogsScreen() {
           <LogList events={rows} density={density} paused={paused} />
         )}
       </CliPanel>
-    </ScreenContainer>
+    </div>
   );
 }

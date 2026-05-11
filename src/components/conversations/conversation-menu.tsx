@@ -34,6 +34,11 @@ export interface ConversationMenuProps {
   /** Called after a successful destructive action so the parent can
    *  drop its `selected` state (the conversation no longer exists). */
   onConversationGone?: (peerNodeId: string) => void;
+  /** Mobile-only menu items — desktop has dedicated header buttons for
+   *  these, so the items render `md:hidden` to avoid duplication. */
+  onShowIdentity?: () => void;
+  onSharePeer?: () => void;
+  className?: string;
 }
 
 type ConfirmKind = "delete-history" | "forget-peer";
@@ -41,6 +46,9 @@ type ConfirmKind = "delete-history" | "forget-peer";
 export function ConversationMenu({
   conversation,
   onConversationGone,
+  onShowIdentity,
+  onSharePeer,
+  className,
 }: ConversationMenuProps) {
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
@@ -104,7 +112,10 @@ export function ConversationMenu({
     <>
       <details
         ref={detailsRef}
-        className="relative font-mono text-[10px] uppercase tracking-wider"
+        className={cn(
+          "relative font-mono text-[10px] uppercase tracking-wider",
+          className,
+        )}
       >
         <summary
           className={cn(
@@ -127,6 +138,28 @@ export function ConversationMenu({
             "font-code text-xs",
           )}
         >
+          {onShowIdentity !== undefined && (
+            <MenuItem
+              className="md:hidden"
+              onClick={() => {
+                closeMenu();
+                onShowIdentity();
+              }}
+            >
+              show identity card
+            </MenuItem>
+          )}
+          {onSharePeer !== undefined && (
+            <MenuItem
+              className="md:hidden"
+              onClick={() => {
+                closeMenu();
+                onSharePeer();
+              }}
+            >
+              share peer
+            </MenuItem>
+          )}
           <MenuItem onClick={() => openConfirm("delete-history")}>
             delete history
           </MenuItem>
@@ -181,10 +214,11 @@ export function ConversationMenu({
 interface MenuItemProps {
   onClick: () => void;
   destructive?: boolean;
+  className?: string;
   children: React.ReactNode;
 }
 
-function MenuItem({ onClick, destructive, children }: MenuItemProps) {
+function MenuItem({ onClick, destructive, className, children }: MenuItemProps) {
   return (
     <button
       type="button"
@@ -197,6 +231,7 @@ function MenuItem({ onClick, destructive, children }: MenuItemProps) {
         destructive === true
           ? "text-destructive hover:bg-destructive/10"
           : "hover:bg-popover/60 hover:text-primary",
+        className,
       )}
     >
       {children}

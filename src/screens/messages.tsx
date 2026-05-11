@@ -150,7 +150,11 @@ export function MessagesScreen() {
             />
           </div>
         </div>
-        <p className="mt-3 text-[0.65rem] uppercase tracking-[0.18em] text-muted-foreground font-code">
+        {/* Brand-copy footer — eats vertical space worth more than it's
+            worth on phone viewports, so it's desktop-only. The same
+            guarantees still hold; the dialog copy and identity card
+            spell them out in detail when the user actually engages. */}
+        <p className="hidden md:block mt-3 text-[0.65rem] uppercase tracking-[0.18em] text-muted-foreground font-code">
           messages stored locally · identity is the peer's node_id, not its
           name or ip · cleartext leaves your device only inside ecies
           ciphertext

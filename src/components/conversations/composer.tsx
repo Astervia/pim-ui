@@ -71,14 +71,12 @@ export function Composer({ disabled, notice, onSend }: ComposerProps) {
           onChange={(e) => setBody(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder={
-            disabled === true
-              ? "select a peer to start"
-              : "type a message · ⌘↵ to send"
+            disabled === true ? "select a peer to start" : "type a message…"
           }
           disabled={disabled}
           rows={2}
           className={cn(
-            "flex-1 min-h-[48px] resize-none",
+            "flex-1 min-w-0 min-h-[48px] resize-none",
             "font-code text-sm leading-[1.6]",
             "px-3 py-2",
             "border border-border bg-background text-foreground",
@@ -90,6 +88,8 @@ export function Composer({ disabled, notice, onSend }: ComposerProps) {
           type="button"
           onClick={handleSend}
           disabled={canSend === false}
+          aria-label="send message"
+          title="send message (⌘↵)"
           className={cn(
             "shrink-0 px-3 py-2 font-code text-xs uppercase tracking-[0.2em]",
             "border border-border",
@@ -98,8 +98,18 @@ export function Composer({ disabled, notice, onSend }: ComposerProps) {
               : "bg-muted text-muted-foreground cursor-not-allowed",
           )}
         >
-          [ send ]
+          {/* Compact label on narrow viewports — the [ send ] text gets
+              cramped between the textarea and the screen edge on phones. */}
+          <span className="md:hidden" aria-hidden>
+            [ ↵ ]
+          </span>
+          <span className="hidden md:inline" aria-hidden>
+            [ send ]
+          </span>
         </button>
+      </div>
+      <div className="hidden md:flex justify-end px-3 pb-1 text-[10px] text-muted-foreground font-code">
+        ⌘↵ to send
       </div>
     </div>
   );

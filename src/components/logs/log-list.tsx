@@ -61,8 +61,6 @@ import type { LogDensity } from "./log-toolbar";
 import { LogRow } from "./log-row";
 import { cn } from "@/lib/utils";
 
-const LIST_HEIGHT = 480;
-
 const STICKY_THRESHOLD_PX = 40;
 
 // Row geometry — must mirror log-row.tsx exactly.
@@ -193,6 +191,7 @@ export function LogList({ events, density, paused }: LogListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<VariableSizeList>(null);
   const [containerWidth, setContainerWidth] = useState<number>(0);
+  const [containerHeight, setContainerHeight] = useState<number>(0);
   const [isSticky, setIsSticky] = useState<boolean>(true);
   const [newCount, setNewCount] = useState<number>(0);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -205,11 +204,14 @@ export function LogList({ events, density, paused }: LogListProps) {
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (el === null) return;
-    setContainerWidth(el.getBoundingClientRect().width);
+    const rect = el.getBoundingClientRect();
+    setContainerWidth(rect.width);
+    setContainerHeight(rect.height);
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry === undefined) return;
       setContainerWidth(entry.contentRect.width);
+      setContainerHeight(entry.contentRect.height);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -267,7 +269,7 @@ export function LogList({ events, density, paused }: LogListProps) {
   }) => {
     if (scrollUpdateWasRequested === true) return;
     const atBottom =
-      scrollOffset >= totalHeight - LIST_HEIGHT - STICKY_THRESHOLD_PX;
+      scrollOffset >= totalHeight - containerHeight - STICKY_THRESHOLD_PX;
     setIsSticky(atBottom);
     if (atBottom === true) setNewCount(0);
   };
@@ -507,8 +509,7 @@ export function LogList({ events, density, paused }: LogListProps) {
         ref={containerRef}
         role="log"
         aria-live="off"
-        className="flex flex-col items-center justify-center gap-2"
-        style={{ height: LIST_HEIGHT }}
+        className="flex flex-col items-center justify-center gap-2 flex-1 min-h-0"
       >
         <pre
           aria-hidden
@@ -547,21 +548,23 @@ export function LogList({ events, density, paused }: LogListProps) {
   return (
     <div
       ref={containerRef}
-      className="relative"
+      className="relative flex-1 min-h-0"
       role="log"
       aria-live={isSticky === true && paused === false ? "polite" : "off"}
     >
-      <VariableSizeList
-        ref={listRef}
-        height={LIST_HEIGHT}
-        itemCount={groups.length}
-        itemSize={rowHeight}
-        estimatedItemSize={ROW_HEIGHT_COMPACT}
-        width="100%"
-        onScroll={onScroll}
-      >
-        {Row}
-      </VariableSizeList>
+      {containerHeight > 0 && (
+        <VariableSizeList
+          ref={listRef}
+          height={containerHeight}
+          itemCount={groups.length}
+          itemSize={rowHeight}
+          estimatedItemSize={ROW_HEIGHT_COMPACT}
+          width="100%"
+          onScroll={onScroll}
+        >
+          {Row}
+        </VariableSizeList>
+      )}
 
       {/* Selection toolbar — bottom-left, mirrors the jump pill on the right. */}
       {selection.size > 0 && (
