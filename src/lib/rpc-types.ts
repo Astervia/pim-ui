@@ -193,8 +193,17 @@ export interface Status {
    * and message us across the mesh.
    */
   x25519_pubkey: string;
-  /** CIDR, e.g. "10.77.0.100/24". */
+  /**
+   * Mesh IPv4 CIDR, e.g. "10.77.0.100/16". Derived deterministically
+   * from the daemon's NodeId inside `interface.mesh_ipv4_prefix`.
+   * Kept on the response under both `mesh_ip` (legacy) and
+   * `mesh_ipv4` (new) for one release.
+   */
   mesh_ip: string;
+  /** Mesh IPv4 CIDR — same value as `mesh_ip`; prefer this name. */
+  mesh_ipv4?: string;
+  /** Mesh IPv6 CIDR, e.g. "fd77::abcd:.../64". */
+  mesh_ipv6?: string;
   interface: StatusInterface;
   role: NodeRole[];
   transport: StatusTransport;
@@ -220,7 +229,23 @@ export interface PeerSummary {
   node_id: string;
   node_id_short: string;
   label: string | null;
+  /**
+   * Transport (socket) address the peer is currently reached at — e.g.
+   * `"127.0.0.1:9100"` for TCP. Renamed from the misnomer `mesh_ip`
+   * (which never carried a mesh IP). The legacy field still ships on
+   * the response for one release; new code reads `transport_addr`.
+   */
+  transport_addr: string;
+  /** Deprecated alias for `transport_addr` — same value, kept for compat. */
   mesh_ip: string;
+  /**
+   * Peer's mesh IPv4 address, derived from `node_id` inside the
+   * configured `mesh_ipv4_prefix`. Always present and stable for a
+   * given peer identity.
+   */
+  mesh_ipv4: string;
+  /** Peer's mesh IPv6 address, derived from `node_id`. */
+  mesh_ipv6: string;
   transport: PeerTransport;
   state: PeerState;
   /** 1 = direct; >1 = via a relay. */

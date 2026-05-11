@@ -133,18 +133,18 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
     push_line(&mut out, &format!("name = \"{iface_name}\""));
     push_line(
         &mut out,
-        "# IPv4 mesh address. Use a CIDR like \"10.77.0.100/24\" for static labs, or",
+        "# Mesh IPv4 prefix. Each node's host bits inside this prefix are derived",
     );
     push_line(
         &mut out,
-        "# \"auto\" to request an address from a reachable gateway.",
+        "# from its NodeId — no manual address, no allocation handshake.",
     );
-    push_line(&mut out, "mesh_ip = \"auto\"");
+    push_line(&mut out, "mesh_ipv4_prefix = \"10.77.0.0/16\"");
     push_line(
         &mut out,
-        "# Optional static IPv6 ULA on the mesh TUN. Uncomment for dual-stack labs.",
+        "# Mesh IPv6 prefix. /64 is collision-free at PIM scale.",
     );
-    push_line(&mut out, "# mesh_ipv6 = \"fd77::10/64\"");
+    push_line(&mut out, "mesh_ipv6_prefix = \"fd77::/64\"");
     push_line(
         &mut out,
         "# MTU in bytes. Keep aligned with the value other peers use.",
@@ -804,8 +804,6 @@ mod tests {
     #[test]
     fn optional_fields_are_commented_out() {
         let toml = render_default_config("n", Role::JoinTheMesh, &dd());
-        // mesh_ipv6 is opt-in
-        assert!(toml.contains("# mesh_ipv6 ="));
         // shared_key is opt-in
         assert!(toml.contains("# shared_key ="));
         // dhcp_range / dhcp_dns are opt-in

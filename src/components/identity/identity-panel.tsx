@@ -167,7 +167,8 @@ export function IdentityPanel({
       </div>
 
       <p className="mt-3 text-sm text-foreground">
-        <span className="text-text-secondary">mesh:</span> {status.mesh_ip}
+        <span className="text-text-secondary">mesh:</span>{" "}
+        {status.mesh_ipv4 ?? status.mesh_ip}
         <span className="text-text-secondary"> · </span>
         interface {status.interface.name}
         <span className="text-text-secondary"> · </span>

@@ -47,8 +47,15 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
     default: "1280",
     unit: "bytes",
   },
-  "interface.mesh_ip": {
-    description: "This node's IPv4 address inside the mesh overlay. Static when set, auto-assigned otherwise.",
+  "interface.mesh_ipv4_prefix": {
+    description:
+      "IPv4 prefix this mesh occupies. Each node's host bits inside this prefix are derived from its NodeId via blake3-keyed hashing — no allocation handshake. Widen to /14 if a small mesh hits the /16 birthday-bound (~300 nodes for 50%).",
+    default: "10.77.0.0/16",
+  },
+  "interface.mesh_ipv6_prefix": {
+    description:
+      "IPv6 prefix this mesh occupies. /64 is collision-free at PIM scale.",
+    default: "fd77::/64",
   },
 
   // ── transport ───────────────────────────────────────────────────

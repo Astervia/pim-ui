@@ -16,7 +16,7 @@ export function PopoverHeader() {
   const { snapshot } = useDaemonState();
 
   const nodeName = status?.node ?? "—";
-  const meshIp = status?.mesh_ip ?? "—";
+  const meshIp = status?.mesh_ipv4 ?? status?.mesh_ip ?? "—";
 
   // Status dot semantics: running -> active, error -> failed, else
   // connecting. Phase 4 may refine to incorporate role + peer state
