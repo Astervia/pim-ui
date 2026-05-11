@@ -173,15 +173,30 @@ export function ConversationPane({
             onClick={() => setIdentityOpen(true)}
             aria-label={`show identity card for ${conversation.name}`}
             title="show identity card"
-            className="font-mono text-[10px] uppercase tracking-wider text-text-secondary hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
+            className="hidden md:inline-flex font-mono text-[10px] uppercase tracking-wider text-text-secondary hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
           >
             [ i ]
           </button>
           <span aria-hidden>
             {conversation.is_connected === true ? "◆" : "○"}
           </span>
-          <span className="font-medium">{conversation.name}</span>
-          <span className="text-xs tabular-nums text-muted-foreground">
+          {/* On mobile the name itself opens the identity card — the
+              standalone `[ i ]` button is hidden to free header width.
+              On desktop the name stays a passive label and `[ i ]`
+              remains the explicit affordance. */}
+          <button
+            type="button"
+            onClick={() => setIdentityOpen(true)}
+            aria-label={`show identity card for ${conversation.name}`}
+            title="show identity card"
+            className="md:hidden font-medium truncate min-w-0 text-left hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
+          >
+            {conversation.name}
+          </button>
+          <span className="hidden md:inline font-medium truncate min-w-0">
+            {conversation.name}
+          </span>
+          <span className="text-xs tabular-nums text-muted-foreground shrink-0">
             · {conversation.peer_node_id_short}
           </span>
           <button
@@ -189,13 +204,16 @@ export function ConversationPane({
             onClick={() => setShareOpen(true)}
             aria-label={`share another peer's identity with ${conversation.name}`}
             title="share another peer's identity card"
-            className="ml-auto font-mono text-[10px] uppercase tracking-wider text-text-secondary hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
+            className="hidden md:inline-flex ml-auto font-mono text-[10px] uppercase tracking-wider text-text-secondary hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2 transition-colors duration-100 ease-linear"
           >
             [ + share peer ]
           </button>
           <ConversationMenu
             conversation={conversation}
             onConversationGone={onConversationGone}
+            onShowIdentity={() => setIdentityOpen(true)}
+            onSharePeer={() => setShareOpen(true)}
+            className="md:ml-0 ml-auto"
           />
         </div>
         <p className="mt-0.5 text-[0.65rem] uppercase tracking-[0.18em] text-muted-foreground">
