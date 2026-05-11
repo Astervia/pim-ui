@@ -133,6 +133,12 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     testImplementation("junit:junit:4.13.2")
+    // The AGP-bundled `org.json` is stubs-only on the JVM unit-test
+    // classpath (every call throws "method not mocked"), but the
+    // RFCOMM Hello parser uses `org.json.JSONObject`. Pull the real
+    // Maven artifact for `test/` only — `androidTest/` already gets
+    // the framework copy. Matches the standard AOSP test setup.
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
