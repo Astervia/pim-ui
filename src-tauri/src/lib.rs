@@ -91,6 +91,12 @@ pub fn run() {
             // Phase 6 Plan 06-03: BT NAP-server preflight (Linux-only,
             // honest unsupported answer on macOS/Windows).
             rpc::bt_nap::bt_nap_preflight,
+            // Discovery & pair sub-plan
+            // (plans/android-port/phase-b-discovery-and-pair.md): UI-
+            // driven discoverability for the desktop adapter. macOS /
+            // Windows return `supported: false`.
+            rpc::bt_discoverable::bt_discoverable_get,
+            rpc::bt_discoverable::bt_discoverable_set,
             // Phase 7 spike: Mac-side BT RFCOMM auto-discovery.
             // Spawns the `pim-bt-rfcomm-mac` Swift sidecar which
             // discovers paired `PIM-*` devices over Bluetooth Classic

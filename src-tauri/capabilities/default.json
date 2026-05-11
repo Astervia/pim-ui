@@ -4,6 +4,7 @@
   "description": "Capability for the main window — core commands + shell/log/notification/positioner plugins.",
   "windows": ["main"],
   "permissions": [
+    "default",
     "core:default",
     "shell:default",
     "log:default",

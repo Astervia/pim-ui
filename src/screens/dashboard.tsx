@@ -43,6 +43,7 @@ import { useInvitePeer } from "@/hooks/use-invite-peer";
 import { IdentityPanel } from "@/components/identity/identity-panel";
 import { PeerListPanel } from "@/components/peers/peer-list-panel";
 import { NearbyPanel } from "@/components/peers/nearby-panel";
+import { BluetoothDiscoverabilityWidget } from "@/components/dashboard/bluetooth-discoverability-widget";
 import { ThroughputPanel } from "@/components/metrics/throughput-panel";
 import { NetworkInsightsPanel } from "@/components/metrics/network-insights-panel";
 import { RelayContributionPanel } from "@/components/relay/relay-contribution-panel";
@@ -104,6 +105,16 @@ export function Dashboard({ onPeerSelect, onNearbyPair }: DashboardProps = {}) {
       />
 
       <RouteTogglePanel limitedMode={limitedMode} revealDelay={80} />
+
+      {/* Discovery-and-pair sub-plan: dashboard nudge to make the
+          local BT controller discoverable so PIM phones can find
+          this desktop without being pre-bonded. Renders nothing on
+          macOS / Windows (where bt_discoverable_get reports
+          supported=false). */}
+      <BluetoothDiscoverabilityWidget
+        limitedMode={limitedMode}
+        revealDelay={120}
+      />
 
       {/* Cluster 2 — peers workspace. mt-6 gives the peer list its own
           "room" so the eye reads it as the day-to-day work area. */}
