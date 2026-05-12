@@ -75,6 +75,7 @@ const NAV: readonly ActiveRow[] = [
   { id: "messages", label: "messages", shortcut: "⌘2" },
   { id: "routing", label: "routing", shortcut: "⌘3" },
   { id: "gateway", label: "gateway", shortcut: "⌘4" },
+  { id: "discovery", label: "discovery", shortcut: "⌘9" },
   { id: "mesh", label: "mesh", shortcut: "⌘8" },
   { id: "logs", label: "logs", shortcut: "⌘5" },
   { id: "settings", label: "settings", shortcut: "⌘6" },

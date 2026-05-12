@@ -38,6 +38,7 @@ import { RouteScreen } from "@/screens/routing";
 import { GatewayScreen } from "@/screens/gateway";
 import { MessagesScreen } from "@/screens/messages";
 import { MeshScreen } from "@/screens/mesh";
+import { DiscoveryScreen } from "@/screens/discovery";
 import { AboutScreen } from "@/screens/about";
 import { usePeerDetail } from "@/hooks/use-peer-detail";
 import { usePairApproval } from "@/hooks/use-pair-approval";
@@ -174,6 +175,11 @@ function renderScreen(
       // 2026-05-06: read-only view of the local node's private-mesh
       // membership (mode + mesh_id + fingerprint via mesh.status RPC).
       return <MeshScreen />;
+    case "discovery":
+      // Dedicated "make me findable + who's nearby" surface. Hosts the
+      // Bluetooth discoverability toggle (moved off the Dashboard) plus
+      // a mechanisms summary and the NearbyPanel for pairing inline.
+      return <DiscoveryScreen />;
     case "about":
       // ⌘7 — dedicated About surface (split out of the previous Settings
       // section). Houses app + daemon version, credits, repo link,

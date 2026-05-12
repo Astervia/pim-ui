@@ -173,6 +173,12 @@ export function AppShell() {
           e.preventDefault();
           requestActive("about", setActive);
           break;
+        case "9":
+          // ⌘9 routes to the Discovery tab — make-me-findable surface
+          // (Bluetooth discoverability + mechanisms summary + nearby).
+          e.preventDefault();
+          requestActive("discovery", setActive);
+          break;
         case ",":
           // ⌘, alias for ⌘6 (macOS Preferences idiom per 03-UI-SPEC
           // §Shell chrome note). Swallow so it does NOT trigger Tauri's
