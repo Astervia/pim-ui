@@ -219,17 +219,20 @@ jobs:
         name: Build android-apk
         runs-on: ubuntu-22.04
 
-        # Pinned NDK matches `cargo +1.94.0 ndk` in
-        # src-tauri/gen/android/app/build.gradle.kts. Bump in lockstep
-        # with the kernel's Android pin if it ever moves.
         env:
-            NDK_VERSION: "26.1.10909125"
             # Default-latest behaviour mirrors scripts/fetch-daemon.sh —
             # set PIM_DAEMON_VERSION on the workflow run to pin a tag,
             # set PIM_DAEMON_BRANCH to track a branch instead.
             PIM_DAEMON_VERSION: ""
             PIM_DAEMON_BRANCH: ""
             KERNEL_REPO: "Astervia/proximity-internet-mesh"
+            # tauri-cli (the `cargo-tauri` cargo subcommand) version. The
+            # gradle BuildTask in src-tauri/gen/android/buildSrc invokes
+            # `cargo tauri android android-studio-script` per ABI — that
+            # binary is NOT the same as the npm `@tauri-apps/cli` that
+            # `pnpm tauri` resolves to, so it must be installed
+            # separately via `cargo install`.
+            TAURI_CLI_VERSION: "^2.0"
 
         steps:
             - name: Checkout repository
@@ -287,15 +290,33 @@ jobs:
                   distribution: temurin
                   java-version: 17
 
-            - name: Install Android SDK + NDK
+            # The ubuntu-22.04 runner image already ships an Android SDK
+            # at $ANDROID_HOME with the latest NDK at
+            # $ANDROID_NDK_LATEST_HOME. We only need to top it up with
+            # the SDK platform + build-tools versions our gradle
+            # config requires (compileSdk = 36, build-tools 36.0.0).
+            # Skip pinning an NDK version — the channel no longer ships
+            # older r26 builds and tauri-cli will pick whatever is on
+            # disk regardless. cargo-ndk 3.x supports r25–r29.
+            - name: Install Android SDK platform 36
               uses: android-actions/setup-android@v3
               with:
-                  packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.NDK_VERSION }}"
+                  packages: "platform-tools platforms;android-36 build-tools;36.0.0"
 
             - name: Export NDK env
               shell: bash
               run: |
-                  ndk_path="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+                  set -euo pipefail
+                  ndk_path="${ANDROID_NDK_LATEST_HOME:-}"
+                  if [ -z "${ndk_path}" ] || [ ! -d "${ndk_path}" ]; then
+                      ndk_path="$(ls -d "${ANDROID_HOME}/ndk"/* 2>/dev/null | sort -V | tail -1)"
+                  fi
+                  if [ -z "${ndk_path}" ] || [ ! -d "${ndk_path}" ]; then
+                      echo "::error::no NDK found under ${ANDROID_HOME}/ndk"
+                      ls -la "${ANDROID_HOME}/ndk" 2>/dev/null || true
+                      exit 1
+                  fi
+                  echo "Using NDK: ${ndk_path}"
                   echo "NDK_HOME=${ndk_path}"          >> "$GITHUB_ENV"
                   echo "ANDROID_NDK_HOME=${ndk_path}"  >> "$GITHUB_ENV"
                   echo "ANDROID_NDK_ROOT=${ndk_path}"  >> "$GITHUB_ENV"
@@ -319,6 +340,16 @@ jobs:
             - name: Install cargo-ndk
               shell: bash
               run: cargo install --locked cargo-ndk
+
+            # `cargo-tauri` (the cargo subcommand) is what gradle's
+            # BuildTask invokes per ABI — see
+            # src-tauri/gen/android/buildSrc/.../BuildTask.kt. The
+            # `pnpm tauri` entry point uses a different binary
+            # (@tauri-apps/cli npm pkg) that does NOT register a cargo
+            # subcommand, so this install is required.
+            - name: Install cargo-tauri (Rust tauri-cli)
+              shell: bash
+              run: cargo install tauri-cli --version "${TAURI_CLI_VERSION}" --locked
 
             - name: Cache cargo artifacts
               uses: Swatinem/rust-cache@v2
