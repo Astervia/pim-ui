@@ -1,6 +1,6 @@
 [package]
 name = "pim-ui"
-version = "0.1.9"
+version = "0.1.10"
 description = "Desktop + mobile UI for the pim proximity mesh daemon"
 authors = ["Astervia"]
 license = "MIT"
