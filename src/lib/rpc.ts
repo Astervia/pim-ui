@@ -228,6 +228,21 @@ export async function startDaemon(): Promise<void> {
       .then((r) => {
         if (r && typeof r.psm === "number" && r.psm > 0) {
           console.info(`[pim-bt-coc] listening psm=${r.psm}`);
+          // Phase 4: chain GAP advertising + scan once the acceptor
+          // is up. Advertising publishes the assigned PSM so remote
+          // scanners can dial without an out-of-band coordination
+          // step; the scanner picks up symmetric advertisements from
+          // other PIM nodes and auto-dials them.
+          void invoke("plugin:pim-bluetooth|startCocAdvertising", {
+            psm: r.psm,
+          }).catch((e) =>
+            console.warn(`[pim-bt-coc] startCocAdvertising failed: ${String(e)}`),
+          );
+          void invoke("plugin:pim-bluetooth|startCocScan", {
+            configPath,
+          }).catch((e) =>
+            console.warn(`[pim-bt-coc] startCocScan failed: ${String(e)}`),
+          );
         }
       })
       .catch(() => {
@@ -300,6 +315,8 @@ export async function stopDaemon(): Promise<void> {
   if (typeof navigator !== "undefined" &&
       navigator.userAgent.toLowerCase().includes("android")) {
     void invoke("plugin:pim-bluetooth|stopDiscovery").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCocAdvertising").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCocScan").catch(() => {});
     void invoke("plugin:pim-bluetooth|stopCoc").catch(() => {});
     void invoke("plugin:pim-bluetooth|stopAll").catch(() => {});
     void invoke("plugin:pim-wifi-p2p|stop").catch(() => {});

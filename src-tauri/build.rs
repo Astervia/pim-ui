@@ -27,6 +27,11 @@ fn main() {
                     "listenIncomingCoc",
                     "connectCoc",
                     "stopCoc",
+                    // Phase 4: LE GAP advertising + scan.
+                    "startCocAdvertising",
+                    "stopCocAdvertising",
+                    "startCocScan",
+                    "stopCocScan",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         )
