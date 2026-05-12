@@ -61,6 +61,8 @@ Published releases include native installer bundles named
 | macOS Intel         | `macos-x86_64`   | `.dmg`                      |
 | macOS Apple Silicon | `macos-aarch64`  | `.dmg`                      |
 | Windows x86_64      | `windows-x86_64` | `.msi`, `.exe`              |
+| Android arm64-v8a   | `android-aarch64`| `.apk`                      |
+| Android armeabi-v7a | `android-armv7`  | `.apk`                      |
 
 Pick the bundle that matches your host:
 
@@ -153,6 +155,57 @@ to already be present:
 The bundle ships with the matching `pim-daemon` sidecar baked in; no
 separate daemon download is required for desktop use.
 
+### Install on Android
+
+> **Mobile is preview / debug-signed.** The published APKs are built with
+> `tauri android build --apk --debug` so they are auto-signed with a
+> debug keystore and install directly after download — no `apksigner`
+> dance required. They are not Play-Store-grade builds and the
+> embedded daemon path (`libpim_daemon.so`) on Android is still
+> stabilising. The phone connects to a remote `pim-daemon` over TCP.
+
+Two split APKs ship per release — one per ABI. Pick `aarch64` unless
+your phone is genuinely 32-bit only:
+
+| ABI         | Asset                                  | Phones                                  |
+| ----------- | -------------------------------------- | --------------------------------------- |
+| arm64-v8a   | `pim-ui-<tag>-android-aarch64.apk`     | All 64-bit Android (most modern phones) |
+| armeabi-v7a | `pim-ui-<tag>-android-armv7.apk`       | Older 32-bit phones                     |
+
+If you are not sure, check on the phone with
+`adb shell getprop ro.product.cpu.abi` (returns e.g. `arm64-v8a`).
+
+#### From the phone
+
+1. Open the latest release in the phone's browser:
+   <https://github.com/Astervia/pim-ui/releases/latest>
+2. Tap the `pim-ui-<tag>-android-aarch64.apk` (or `-armv7`) asset to
+   download it.
+3. Tap the downloaded file. The first time, Android prompts you to
+   allow installs from your browser / file manager — grant it, then
+   confirm the install.
+4. Open `pim` from the launcher.
+
+#### From a host (via adb)
+
+```bash
+VERSION="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+  https://github.com/Astervia/pim-ui/releases/latest \
+  | sed 's:.*/::')"
+ABI=aarch64        # or armv7 for legacy 32-bit phones
+ASSET="pim-ui-${VERSION}-android-${ABI}.apk"
+BASE="https://github.com/Astervia/pim-ui/releases/download/${VERSION}"
+
+curl -LO "${BASE}/${ASSET}"
+curl -LO "${BASE}/${ASSET}.sha256"
+sha256sum -c "${ASSET}.sha256"
+
+adb install -r "${ASSET}"
+```
+
+`-r` reinstalls over a previous install while preserving app data; drop
+it for a first-time install.
+
 ### Clean A Previous Install (Linux)
 
 Run this before installing or upgrading on Linux. It is idempotent —
@@ -210,6 +263,43 @@ the same platform-native way once built.
   build the `pim-bt-rfcomm-mac` Bluetooth-RFCOMM bridge declared in
   `src-tauri/tauri.macos.conf.json`.
 
+- **Android only** — install JDK 17 (Temurin recommended), the Android
+  SDK + NDK, and a second pinned Rust toolchain for the kernel cdylib
+  (matches `src-tauri/gen/android/app/build.gradle.kts`):
+
+  ```bash
+  # SDK + NDK r26b. On Linux, sdkmanager lives under
+  # $ANDROID_HOME/cmdline-tools/latest/bin/.
+  sdkmanager "platform-tools" "platforms;android-36" \
+             "build-tools;36.0.0" "ndk;26.1.10909125"
+
+  # Tauri shell crate compiles with stable; kernel cdylib uses 1.94.0.
+  rustup target add aarch64-linux-android armv7-linux-androideabi
+  rustup toolchain install 1.94.0 --profile minimal
+  rustup target add --toolchain 1.94.0 \
+      aarch64-linux-android armv7-linux-androideabi
+  cargo install --locked cargo-ndk
+  ```
+
+  Point cargo-ndk and the Tauri build at the NDK:
+
+  ```bash
+  export ANDROID_HOME="$HOME/Android/Sdk"
+  export NDK_HOME="$ANDROID_HOME/ndk/26.1.10909125"
+  export ANDROID_NDK_HOME="$NDK_HOME"
+  export ANDROID_NDK_ROOT="$NDK_HOME"
+  ```
+
+  The kernel `pim-daemon` is compiled in-process as
+  `libpim_daemon.so` from a sibling `../kernel` checkout — clone
+  [Astervia/proximity-internet-mesh](https://github.com/Astervia/proximity-internet-mesh)
+  next to `pim-ui/`:
+
+  ```bash
+  # Run from the parent of pim-ui/
+  git clone https://github.com/Astervia/proximity-internet-mesh.git kernel
+  ```
+
 ### Build
 
 ```bash
@@ -258,6 +348,27 @@ Output lands under `src-tauri/target/release/bundle/`:
 | Linux    | `bundle/deb/*.deb`, `bundle/rpm/*.rpm`, `bundle/appimage/*.AppImage` |
 | macOS    | `bundle/dmg/*.dmg`, `bundle/macos/pim.app`                           |
 | Windows  | `bundle/msi/*.msi`, `bundle/nsis/*.exe`                              |
+
+For **Android**, build the APK directly. No `pnpm fetch-daemon` is
+needed — the kernel daemon is linked in-process as
+`libpim_daemon.so`, built from the sibling `../kernel` checkout by
+the gradle script:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm tauri android build --apk --debug --target aarch64,armv7
+```
+
+`--debug` produces auto-signed (debug keystore) APKs that install
+straight onto a phone. Drop `--debug` for an unsigned release APK
+(then sign with `apksigner` before install). Output lands at:
+
+```
+src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
+src-tauri/gen/android/app/build/outputs/apk/arm/debug/app-arm-debug.apk
+```
+
+Install on a connected phone with `adb install -r <apk>`.
 
 Install the resulting bundle the same platform-native way described in
 [Install From GitHub Releases](#install-from-github-releases). For example

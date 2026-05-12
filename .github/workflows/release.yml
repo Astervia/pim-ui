@@ -4,6 +4,10 @@ on:
     push:
         tags:
             - "v*.*.*"
+    # Manual trigger so the matrix (and the Android job) can be smoke-tested
+    # without cutting a tag. The publish job is gated on a tag ref so manual
+    # runs only build + upload artifacts; they don't create a GitHub release.
+    workflow_dispatch:
 
 permissions:
     contents: write
@@ -211,10 +215,208 @@ jobs:
                       dist/**/*
                   if-no-files-found: error
 
+    android:
+        name: Build android-apk
+        runs-on: ubuntu-22.04
+
+        # Pinned NDK matches `cargo +1.94.0 ndk` in
+        # src-tauri/gen/android/app/build.gradle.kts. Bump in lockstep
+        # with the kernel's Android pin if it ever moves.
+        env:
+            NDK_VERSION: "26.1.10909125"
+            # Default-latest behaviour mirrors scripts/fetch-daemon.sh —
+            # set PIM_DAEMON_VERSION on the workflow run to pin a tag,
+            # set PIM_DAEMON_BRANCH to track a branch instead.
+            PIM_DAEMON_VERSION: ""
+            PIM_DAEMON_BRANCH: ""
+            KERNEL_REPO: "Astervia/proximity-internet-mesh"
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+
+            # The kernel `pim-daemon` cdylib is built from a sibling
+            # `../kernel` checkout — see the kernelDir = file("../../../../../kernel")
+            # path in src-tauri/gen/android/app/build.gradle.kts. Resolve which
+            # ref to clone the same way scripts/fetch-daemon.sh does:
+            # PIM_DAEMON_VERSION wins, then PIM_DAEMON_BRANCH, then latest release.
+            - name: Resolve kernel ref
+              id: kernel-ref
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if [ -n "${PIM_DAEMON_VERSION}" ]; then
+                      ref="${PIM_DAEMON_VERSION}"
+                  elif [ -n "${PIM_DAEMON_BRANCH}" ]; then
+                      ref="${PIM_DAEMON_BRANCH}"
+                  else
+                      ref="$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+                          https://github.com/${KERNEL_REPO}/releases/latest \
+                          | sed 's:.*/::')"
+                      if [ -z "${ref}" ]; then
+                          echo "::error::failed to resolve latest ${KERNEL_REPO} release"
+                          exit 1
+                      fi
+                  fi
+                  echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+                  echo "kernel ref: ${ref}"
+
+            - name: Checkout kernel as sibling
+              shell: bash
+              env:
+                  REF: ${{ steps.kernel-ref.outputs.ref }}
+              run: |
+                  set -euo pipefail
+                  git clone --depth 1 --branch "${REF}" \
+                      "https://github.com/${KERNEL_REPO}.git" \
+                      "${GITHUB_WORKSPACE}/../kernel"
+                  ls -la "${GITHUB_WORKSPACE}/../kernel" | head -20
+
+            - name: Install pnpm
+              uses: pnpm/action-setup@v4
+
+            - name: Install Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 20
+                  cache: pnpm
+
+            - name: Install JDK 17
+              uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: 17
+
+            - name: Install Android SDK + NDK
+              uses: android-actions/setup-android@v3
+              with:
+                  packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;${{ env.NDK_VERSION }}"
+
+            - name: Export NDK env
+              shell: bash
+              run: |
+                  ndk_path="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+                  echo "NDK_HOME=${ndk_path}"          >> "$GITHUB_ENV"
+                  echo "ANDROID_NDK_HOME=${ndk_path}"  >> "$GITHUB_ENV"
+                  echo "ANDROID_NDK_ROOT=${ndk_path}"  >> "$GITHUB_ENV"
+
+            # Tauri shell crate (pim_ui_lib) compiles with stable; the
+            # kernel daemon cdylib uses 1.94.0 to match
+            # kernel/CLAUDE.md. Both need the android targets installed.
+            - name: Install Rust stable (with android targets)
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: aarch64-linux-android,armv7-linux-androideabi
+
+            - name: Install Rust 1.94.0 (kernel toolchain) with android targets
+              shell: bash
+              run: |
+                  rustup toolchain install 1.94.0 --profile minimal
+                  rustup target add --toolchain 1.94.0 \
+                      aarch64-linux-android \
+                      armv7-linux-androideabi
+
+            - name: Install cargo-ndk
+              shell: bash
+              run: cargo install --locked cargo-ndk
+
+            - name: Cache cargo artifacts
+              uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: src-tauri -> target
+                  key: android
+
+            - name: Cache gradle
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/.gradle/caches
+                      ~/.gradle/wrapper
+                  key: gradle-android-${{ hashFiles('src-tauri/gen/android/**/*.gradle*', 'src-tauri/gen/android/**/gradle-wrapper.properties') }}
+                  restore-keys: |
+                      gradle-android-
+
+            - name: Install frontend dependencies
+              run: pnpm install --frozen-lockfile
+
+            # `--debug` produces auto-signed (debug keystore) APKs that
+            # users can install directly after download. The release build
+            # type has no signingConfig, so a non-debug APK would land
+            # unsigned and not installable without manual apksigner work.
+            # `--target aarch64,armv7` keeps the build to the two ABIs
+            # most modern Android phones use; skip i686/x86_64 emulator
+            # targets to halve build time.
+            - name: Build Android APKs
+              shell: bash
+              run: pnpm tauri android build --apk --debug --target aarch64,armv7
+
+            - name: Package release artifacts
+              shell: bash
+              env:
+                  TAG: ${{ github.ref_name }}
+              run: |
+                  set -euo pipefail
+                  ASSET_DIR="pim-ui-${TAG}-android"
+                  mkdir -p "dist/${ASSET_DIR}"
+
+                  bundle_root="src-tauri/gen/android/app/build/outputs/apk"
+                  if [ ! -d "$bundle_root" ]; then
+                      echo "android bundle root not found: $bundle_root" >&2
+                      ls -R src-tauri/gen/android/app/build 2>/dev/null || true
+                      exit 1
+                  fi
+
+                  # Tauri product flavours → asset ABI labels.
+                  # Flavor `arm64` → arm64-v8a → asset suffix `aarch64`
+                  # Flavor `arm`   → armeabi-v7a → asset suffix `armv7`
+                  declare -A label_for=(
+                      [arm64]=aarch64
+                      [arm]=armv7
+                  )
+
+                  found=0
+                  for flavor in arm64 arm; do
+                      apk="$bundle_root/$flavor/debug/app-$flavor-debug.apk"
+                      if [ -f "$apk" ]; then
+                          cp "$apk" "dist/${ASSET_DIR}/pim-ui-${TAG}-android-${label_for[$flavor]}.apk"
+                          found=$((found+1))
+                      else
+                          echo "::warning::expected APK not found at $apk"
+                          ls -R "$bundle_root/$flavor" 2>/dev/null || true
+                      fi
+                  done
+
+                  if [ "$found" -eq 0 ]; then
+                      echo "::error::no APKs were produced under $bundle_root"
+                      ls -R "$bundle_root" 2>/dev/null || true
+                      exit 1
+                  fi
+
+                  (
+                      cd "dist/${ASSET_DIR}"
+                      for f in *.apk; do
+                          [ -f "$f" ] || continue
+                          sha256sum "$f" > "${f}.sha256"
+                      done
+                  )
+
+                  ls -la "dist/${ASSET_DIR}"
+
+            - name: Upload packaged artifacts
+              uses: actions/upload-artifact@v7
+              with:
+                  name: release-android
+                  path: |
+                      dist/**/*
+                  if-no-files-found: error
+
     publish:
         name: Publish GitHub release
         runs-on: ubuntu-22.04
-        needs: build
+        needs: [build, android]
+        # Tag pushes only — manual workflow_dispatch runs build + android
+        # for smoke-testing but never create a GitHub release.
+        if: startsWith(github.ref, 'refs/tags/v')
 
         steps:
             - name: Download packaged artifacts
@@ -235,6 +437,7 @@ jobs:
                       -name '*.dmg' -o \
                       -name '*.msi' -o \
                       -name '*.exe' -o \
+                      -name '*.apk' -o \
                       -name '*.sha256' \
                   \) -exec cp {} release/ \;
                   ls -la release/
