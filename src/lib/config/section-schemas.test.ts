@@ -12,10 +12,12 @@ import {
   type SectionRawWinsMap,
 } from "./schema-diff";
 
-// Assert thirteen section ids (exactly) — "about" was promoted to its
-// own ⌘7 screen, no longer a settings collapsible section. The
-// thirteenth slot is "bluetooth_rfcomm" added alongside "bluetooth".
-type AssertThirteenSections = typeof SECTION_IDS extends readonly [
+// Assert fourteen section ids (exactly) — "about" was promoted to
+// its own ⌘7 screen, no longer a settings collapsible section. The
+// thirteenth slot was "bluetooth_rfcomm" added alongside "bluetooth";
+// the fourteenth is "bluetooth_coc" (L2CAP CoC plan, Phase 2).
+type AssertFourteenSections = typeof SECTION_IDS extends readonly [
+  string,
   string,
   string,
   string,
@@ -32,7 +34,7 @@ type AssertThirteenSections = typeof SECTION_IDS extends readonly [
 ]
   ? true
   : false;
-const _s: AssertThirteenSections = true;
+const _s: AssertFourteenSections = true;
 void _s;
 
 // Assert every SectionId has a schema entry (exhaustive Record<SectionId, …>).
