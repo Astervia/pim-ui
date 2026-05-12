@@ -6,7 +6,7 @@ macOS, Windows, Linux, iOS, and Android.
 
 ```
   ┌────────────────────────────────────────────┐
-  │  █ pim  ·  status --verbose         [OK]  │
+  │  █ pim  ·  status --verbose         [OK]   │
   ├────────────────────────────────────────────┤
   │  node        client-a                      │
   │  interface   pim0                  ◆ up    │
@@ -253,11 +253,11 @@ pnpm tauri build
 
 Output lands under `src-tauri/target/release/bundle/`:
 
-| Platform | Bundles                                                               |
-| -------- | --------------------------------------------------------------------- |
-| Linux    | `bundle/deb/*.deb`, `bundle/rpm/*.rpm`, `bundle/appimage/*.AppImage`  |
-| macOS    | `bundle/dmg/*.dmg`, `bundle/macos/pim.app`                            |
-| Windows  | `bundle/msi/*.msi`, `bundle/nsis/*.exe`                               |
+| Platform | Bundles                                                              |
+| -------- | -------------------------------------------------------------------- |
+| Linux    | `bundle/deb/*.deb`, `bundle/rpm/*.rpm`, `bundle/appimage/*.AppImage` |
+| macOS    | `bundle/dmg/*.dmg`, `bundle/macos/pim.app`                           |
+| Windows  | `bundle/msi/*.msi`, `bundle/nsis/*.exe`                              |
 
 Install the resulting bundle the same platform-native way described in
 [Install From GitHub Releases](#install-from-github-releases). For example
