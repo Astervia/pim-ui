@@ -215,6 +215,25 @@ export async function startDaemon(): Promise<void> {
     // left alone.
     void invoke("plugin:pim-bluetooth|ensurePimName").catch(() => {});
     void invoke("plugin:pim-bluetooth|listenIncoming", { configPath }).catch(() => {});
+    // Bring up the L2CAP CoC acceptor in parallel. Rejects silently
+    // on Android 9 and below (the Kotlin side checks SDK_INT >= 29);
+    // there's no harm running both loops where supported, since the
+    // daemon already dedups duplicate sessions per (bd_addr) and the
+    // two transports register under distinct PSM / channel numbers.
+    // The Phase 4 GAP-advertising path will consume the assigned PSM
+    // returned in the resolution payload.
+    void invoke<{ psm?: number }>("plugin:pim-bluetooth|listenIncomingCoc", {
+      configPath,
+    })
+      .then((r) => {
+        if (r && typeof r.psm === "number" && r.psm > 0) {
+          console.info(`[pim-bt-coc] listening psm=${r.psm}`);
+        }
+      })
+      .catch(() => {
+        // Pre-API-29 or insufficient permissions — RFCOMM stays the
+        // path for those devices.
+      });
     // Drive the already-bonded path so peers paired earlier still
     // come up immediately on daemon start.
     //
@@ -281,6 +300,7 @@ export async function stopDaemon(): Promise<void> {
   if (typeof navigator !== "undefined" &&
       navigator.userAgent.toLowerCase().includes("android")) {
     void invoke("plugin:pim-bluetooth|stopDiscovery").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCoc").catch(() => {});
     void invoke("plugin:pim-bluetooth|stopAll").catch(() => {});
     void invoke("plugin:pim-wifi-p2p|stop").catch(() => {});
     void invoke("plugin:pim-vpn|stop").catch(() => {});
