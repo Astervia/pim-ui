@@ -343,12 +343,14 @@ jobs:
             # users can install directly after download. The release build
             # type has no signingConfig, so a non-debug APK would land
             # unsigned and not installable without manual apksigner work.
-            # `--target aarch64,armv7` keeps the build to the two ABIs
-            # most modern Android phones use; skip i686/x86_64 emulator
-            # targets to halve build time.
+            # `--target aarch64 --target armv7` keeps the build to the
+            # two ABIs most modern Android phones use; skip i686/x86_64
+            # emulator targets to halve build time. Tauri's --target
+            # takes repeated/space-separated values — passing
+            # `aarch64,armv7` errors with clap "invalid value".
             - name: Build Android APKs
               shell: bash
-              run: pnpm tauri android build --apk --debug --target aarch64,armv7
+              run: pnpm tauri android build --apk --debug --target aarch64 --target armv7
 
             - name: Package release artifacts
               shell: bash

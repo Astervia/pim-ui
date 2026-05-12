@@ -356,7 +356,7 @@ the gradle script:
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm tauri android build --apk --debug --target aarch64,armv7
+pnpm tauri android build --apk --debug --target aarch64 --target armv7
 ```
 
 `--debug` produces auto-signed (debug keystore) APKs that install
