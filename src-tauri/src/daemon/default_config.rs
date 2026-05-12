@@ -699,7 +699,10 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
         "# an out-of-band PSM exchange. Default ON in the shipped template.",
     );
     push_line(&mut out, "discovery_enabled = true");
-    push_line(&mut out, "# LE-scan cadence (ms) when discovery_enabled = true.");
+    push_line(
+        &mut out,
+        "# LE-scan cadence (ms) when discovery_enabled = true.",
+    );
     push_line(&mut out, "inquiry_interval_ms = 60000");
     push_line(
         &mut out,
