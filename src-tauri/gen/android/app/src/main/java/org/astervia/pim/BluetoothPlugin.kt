@@ -1540,10 +1540,26 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         val payload = ByteArray(2)
         payload[0] = (args.psm and 0xFF).toByte()
         payload[1] = ((args.psm shr 8) and 0xFF).toByte()
-        val data = AdvertiseData.Builder()
+        // The 31-byte legacy GAP-advertising envelope can't hold both
+        // a 128-bit service UUID (18 B AD record) and a 128-bit
+        // service-data AD (18 B UUID + payload) plus the 3-byte flags
+        // record the controller prepends — that's ~41 B and Android
+        // rejects with ADVERTISE_FAILED_DATA_TOO_LARGE. Split: put
+        // the ServiceUUID alone in the primary advertising packet so
+        // remote ScanFilter.setServiceUuid matches, and ship the PSM
+        // bytes in the scan-response packet (separate 31-byte budget,
+        // delivered to active scanners). Both Android and BlueZ merge
+        // adv + scan-response when surfacing ScanResult / Device1
+        // properties, so the scanner side picks up both fields as if
+        // they were in one record.
+        val advData = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
             .addServiceUuid(ParcelUuid(PIM_LE_SERVICE_UUID))
+            .build()
+        val scanResp = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
             .addServiceData(ParcelUuid(PIM_LE_SERVICE_UUID), payload)
             .build()
         val settings = AdvertiseSettings.Builder()
@@ -1562,7 +1578,7 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         try {
-            advertiser.startAdvertising(settings, data, cb)
+            advertiser.startAdvertising(settings, advData, scanResp, cb)
             leAdvertiseCallback = cb
             invoke.resolveObject(mapOf("psm" to args.psm))
         } catch (e: SecurityException) {
@@ -1649,10 +1665,19 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
                     outboundConnectsInFlight.incrementAndGet()
                     try {
                         try { a.cancelDiscovery() } catch (_: SecurityException) {}
+                        // Insecure channel — Linux's kernel L2CAP CoC
+                        // socket defaults to `BT_SECURITY_LOW` (no
+                        // bonding required) and Android's secure
+                        // `createL2capChannel` would otherwise force
+                        // an LE pairing dance on first sight. The
+                        // PIM Hello/HelloAck handshake carries its
+                        // own auth (Ed25519 + mesh-tag) on top, so
+                        // dropping link-layer pairing here is the
+                        // intended posture for Phase 4 auto-dial.
                         val sock = try {
-                            device.createL2capChannel(psm)
+                            device.createInsecureL2capChannel(psm)
                         } catch (e: Throwable) {
-                            Log.w(TAG, "coc scan-dial createL2capChannel failed: ${e.message}")
+                            Log.w(TAG, "coc scan-dial createInsecureL2capChannel failed: ${e.message}")
                             return@thread
                         }
                         try {

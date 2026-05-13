@@ -222,8 +222,15 @@ export async function startDaemon(): Promise<void> {
     // two transports register under distinct PSM / channel numbers.
     // The Phase 4 GAP-advertising path will consume the assigned PSM
     // returned in the resolution payload.
+    // `insecure: true` selects `listenUsingInsecureL2capChannel` so
+    // the channel doesn't require an LE bond first — Linux's kernel
+    // L2CAP CoC socket runs at `BT_SECURITY_LOW` by default and the
+    // PIM Hello/HelloAck handshake carries its own auth on top.
+    // Bonded pairs still work; insecure here just removes the
+    // *requirement* for one before the L2CAP CoC dial succeeds.
     void invoke<{ psm?: number }>("plugin:pim-bluetooth|listenIncomingCoc", {
       configPath,
+      insecure: true,
     })
       .then((r) => {
         if (r && typeof r.psm === "number" && r.psm > 0) {
