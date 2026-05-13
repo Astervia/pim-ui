@@ -28,18 +28,18 @@ import java.io.IOException
 internal object CocSession {
     private const val TAG = "pim-bt-coc"
 
-    /** Type alias for the underlying RFCOMM session result — same shape. */
-    typealias Established = RfcommSession.Established
-
     /**
      * Run the L2CAP CoC handshake on [btSock]. See
-     * [RfcommSession.runHandshake] for parameter semantics.
+     * [RfcommSession.runHandshake] for parameter semantics. Returns
+     * the same [RfcommSession.Established] shape — the transport
+     * boundary is below this method, the handshake envelope is
+     * shared.
      */
     fun runHandshake(
         btSock: BluetoothSocket,
         initiator: Boolean,
         configPath: String,
-    ): Established {
+    ): RfcommSession.Established {
         Log.i(TAG, "coc handshake start initiator=$initiator")
         return RfcommSession.runHandshake(btSock, initiator, configPath)
     }
