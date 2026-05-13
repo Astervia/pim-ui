@@ -21,6 +21,17 @@ fn main() {
                     "startDiscovery",
                     "stopDiscovery",
                     "requestDiscoverable",
+                    // L2CAP CoC (BLE) — Android 10+ only. The Kotlin
+                    // side rejects pre-29 invocations so the JS layer
+                    // can fall through to the RFCOMM equivalents.
+                    "listenIncomingCoc",
+                    "connectCoc",
+                    "stopCoc",
+                    // Phase 4: LE GAP advertising + scan.
+                    "startCocAdvertising",
+                    "stopCocAdvertising",
+                    "startCocScan",
+                    "stopCocScan",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         )

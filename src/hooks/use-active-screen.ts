@@ -30,6 +30,7 @@ export type ActiveScreenId =
   | "gateway"
   | "messages"
   | "mesh"
+  | "discovery"
   | "about";
 
 // ─── Module-level atom ─────────────────────────────────────────────

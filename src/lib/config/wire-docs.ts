@@ -249,6 +249,66 @@ export const WIRE_DOCS: Readonly<Record<string, WireDoc>> = {
     unit: "s",
   },
 
+  // ── bluetooth_coc ───────────────────────────────────────────────
+  "bluetooth_coc.enabled": {
+    description:
+      "L2CAP Connection-Oriented Channel — LE-routed Bluetooth transport. Same Hello envelope and TCP bridge as RFCOMM but on the LE controller, so no A2DP/HFP audio-profile side-channels. Linux only.",
+    default: "true",
+  },
+  "bluetooth_coc.psm": {
+    description:
+      "L2CAP PSM to bind and dial. LE dynamic range is 0x0080..=0x00FF (decimal 128–255); 0x0001..=0x007F is SIG-assigned and reserved.",
+    default: "0x0083",
+  },
+  "bluetooth_coc.device_name_prefix": {
+    description: "Filter paired Bluetooth devices by name prefix when looking for PIM peers.",
+    default: "PIM-",
+  },
+  "bluetooth_coc.outbound_enabled": {
+    description: "Periodically scan paired devices and dial out over CoC. Disable for inbound-only nodes.",
+    default: "true",
+  },
+  "bluetooth_coc.poll_interval_ms": {
+    description: "How often to poll the paired-device list for outbound CoC dial attempts.",
+    default: "30000",
+    unit: "ms",
+  },
+  "bluetooth_coc.bridge_to_tcp": {
+    description:
+      "Bridge established CoC sessions into 127.0.0.1:<transport.listen_port> so normal PIM handshakes are reused. Disable for discovery-only deployments.",
+    default: "true",
+  },
+  "bluetooth_coc.discovery_enabled": {
+    description:
+      "Publish the local PSM via service-data in an LE GAP advertisement and scan for symmetric advertisements from other PIM nodes. Peers find each other without an out-of-band PSM exchange.",
+    default: "true",
+  },
+  "bluetooth_coc.inquiry_interval_ms": {
+    description: "LE-scan cycle cadence when discovery_enabled is on. Ignored otherwise.",
+    default: "60000",
+    unit: "ms",
+  },
+  "bluetooth_coc.peer_bdaddr_type": {
+    description:
+      "sockaddr_l2.l2_bdaddr_type for outbound dials: 1 = BDADDR_LE_PUBLIC (most Linux peers), 2 = BDADDR_LE_RANDOM (most smartphones).",
+    default: "1",
+  },
+  "bluetooth_coc.peer_cleanup.enabled": {
+    description:
+      "Periodically unpair CoC-paired peers whose last successful contact is older than the lifetime. Destructive but on by default.",
+    default: "true",
+  },
+  "bluetooth_coc.peer_cleanup.max_unreachable_lifetime_s": {
+    description: "Threshold past which an unreachable CoC-paired peer is unpaired. Daemon clamps below 1 hour to 1 hour.",
+    default: "7200",
+    unit: "s",
+  },
+  "bluetooth_coc.peer_cleanup.cleanup_interval_s": {
+    description: "Cadence of the CoC cleanup sweep. Daemon clamps below 60 s to 60 s.",
+    default: "3600",
+    unit: "s",
+  },
+
   // ── wifi_direct ─────────────────────────────────────────────────
   "wifi_direct.enabled": {
     description: "Enable Wi-Fi Direct (P2P) peer discovery and pairing.",

@@ -13,10 +13,15 @@
 //!
 //! Defaults shipped here:
 //!   - LAN UDP-broadcast discovery: ON
-//!   - Bluetooth RFCOMM (paired-device dial + TCP bridge): ON (Linux)
+//!   - Bluetooth L2CAP CoC (BLE-routed, LE GAP advert + scan):
+//!     ON (Linux), with `discovery_enabled = true` so PIM advertisers
+//!     find each other without the user pairing first.
+//!   - Bluetooth RFCOMM (paired-device dial + TCP bridge): ON (Linux),
+//!     kept on for Android 9 fallback and as a debugging path.
 //!   - Bluetooth PAN: OFF (kept in the template as opt-in — the daemon's
-//!     PAN watcher is intrusive on the controller and RFCOMM covers the
-//!     same "bring up a BT peer link" use case more cleanly)
+//!     PAN watcher is intrusive on the controller and the two BT
+//!     transports above cover the same "bring up a BT peer link" use case
+//!     more cleanly).
 //!   - Wi-Fi Direct P2P: OFF (requires platform plumbing — `wpa_supplicant`
 //!     CONFIG_P2P on Linux — that desktop users can't be assumed to have)
 //!   - Routing DNS: 1.1.1.1 / 1.0.0.1 / 8.8.8.8 (handed to the system
@@ -597,6 +602,123 @@ pub fn render_default_config(node_name: &str, role: Role, data_dir: &Path) -> St
     push_line(&mut out, "bridge_to_tcp = true");
     push_blank(&mut out);
 
+    // ── [bluetooth_coc] ────────────────────────────────────────────
+    push_line(&mut out, "[bluetooth_coc]");
+    push_line(
+        &mut out,
+        "# Bluetooth L2CAP Connection-Oriented Channel — LE-routed counterpart to",
+    );
+    push_line(
+        &mut out,
+        "# [bluetooth_rfcomm]. Same Hello/HelloAck envelope and same loopback-TCP",
+    );
+    push_line(
+        &mut out,
+        "# bridge; the underlying socket uses BDADDR_LE_PUBLIC/LE_RANDOM so the",
+    );
+    push_line(
+        &mut out,
+        "# kernel routes through the LE controller. LE has no auto-registered audio",
+    );
+    push_line(
+        &mut out,
+        "# profiles, so a CoC bond never pulls in A2DP/HFP side-channels (this is",
+    );
+    push_line(
+        &mut out,
+        "# the audio-leak fix that motivated demoting RFCOMM to a fallback).",
+    );
+    push_line(
+        &mut out,
+        "# Linux only. ON by default — the recommended Bluetooth transport for new",
+    );
+    push_line(
+        &mut out,
+        "# installs. Set false here if the peer fleet is all Android 9 and below",
+    );
+    push_line(
+        &mut out,
+        "# (no L2CAP CoC client API there — those peers stay on the RFCOMM path).",
+    );
+    push_line(&mut out, "enabled = true");
+    push_line(
+        &mut out,
+        "# L2CAP PSM to bind and dial. LE dynamic range is 0x0080..=0x00FF;",
+    );
+    push_line(
+        &mut out,
+        "# 0x0001..=0x007F is SIG-assigned and reserved. Default 0x0083 = 131.",
+    );
+    push_line(
+        &mut out,
+        "# Android initiators read the PSM from the GAP advertisement and ignore",
+    );
+    push_line(
+        &mut out,
+        "# this value on the acceptor side (Android assigns dynamically).",
+    );
+    push_line(&mut out, "psm = 0x0083");
+    push_line(
+        &mut out,
+        "# Filter paired Bluetooth devices by name prefix when looking for PIM peers.",
+    );
+    push_line(&mut out, "device_name_prefix = \"PIM-\"");
+    push_line(
+        &mut out,
+        "# Periodically scan paired devices and dial out over CoC.",
+    );
+    push_line(&mut out, "outbound_enabled = true");
+    push_line(
+        &mut out,
+        "# Poll cadence for outbound paired-device scans (milliseconds).",
+    );
+    push_line(&mut out, "poll_interval_ms = 30000");
+    push_line(
+        &mut out,
+        "# Bridge established CoC sessions to 127.0.0.1:<transport.listen_port>.",
+    );
+    push_line(
+        &mut out,
+        "# Disable for discovery-only deployments that don't want a TCP loopback.",
+    );
+    push_line(&mut out, "bridge_to_tcp = true");
+    push_line(
+        &mut out,
+        "# Phase 4 LE GAP advertising + scan. When ON, the daemon publishes its",
+    );
+    push_line(
+        &mut out,
+        "# PSM via service-data in an LE advertisement and scans for symmetric",
+    );
+    push_line(
+        &mut out,
+        "# advertisements from other PIM nodes — peers find each other without",
+    );
+    push_line(
+        &mut out,
+        "# an out-of-band PSM exchange. Default ON in the shipped template.",
+    );
+    push_line(&mut out, "discovery_enabled = true");
+    push_line(
+        &mut out,
+        "# LE-scan cadence (ms) when discovery_enabled = true.",
+    );
+    push_line(&mut out, "inquiry_interval_ms = 60000");
+    push_line(
+        &mut out,
+        "# Peer Bluetooth address-type for sockaddr_l2.l2_bdaddr_type:",
+    );
+    push_line(
+        &mut out,
+        "#   1 = BDADDR_LE_PUBLIC  (most Linux-paired peers, USB dongles)",
+    );
+    push_line(
+        &mut out,
+        "#   2 = BDADDR_LE_RANDOM  (most smartphones, privacy-rotating addresses)",
+    );
+    push_line(&mut out, "peer_bdaddr_type = 1");
+    push_blank(&mut out);
+
     // ── [wifi_direct] ──────────────────────────────────────────────
     push_line(&mut out, "[wifi_direct]");
     push_line(
@@ -733,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_lan_on_bluetooth_pan_off_rfcomm_on_by_default() {
+    fn discovery_lan_on_bluetooth_pan_off_rfcomm_on_coc_on_by_default() {
         let toml = render_default_config("n", Role::JoinTheMesh, &dd());
         let disco = toml.split("[discovery]").nth(1).expect("[discovery]");
         assert!(
@@ -757,11 +879,10 @@ mod tests {
             bt.contains("enabled = false"),
             "expected [bluetooth].enabled = false; got:\n{toml}"
         );
-        // [bluetooth_rfcomm] is the preferred Linux BT path and ships ON.
-        // Split on the header on its own line so we don't match the
-        // `[bluetooth_rfcomm]` reference in the [bluetooth] preamble's
-        // comment ("PAN is intrusive and the [bluetooth_rfcomm] section
-        // below is the preferred BT path").
+        // [bluetooth_rfcomm] is the legacy Linux BT path and stays ON
+        // for Android 9 fallback + debugging. Split on the header on
+        // its own line so we don't match the `[bluetooth_rfcomm]`
+        // reference in the [bluetooth] preamble's comment.
         let rfcomm = toml
             .split("\n[bluetooth_rfcomm]\n")
             .nth(1)
@@ -773,6 +894,30 @@ mod tests {
         assert!(
             rfcomm.contains("bridge_to_tcp = true"),
             "expected [bluetooth_rfcomm].bridge_to_tcp = true; got:\n{toml}"
+        );
+
+        // [bluetooth_coc] is the recommended BT transport now; ON by
+        // default with discovery_enabled = true so peers find each
+        // other without an out-of-band PSM exchange.
+        let coc = toml
+            .split("\n[bluetooth_coc]\n")
+            .nth(1)
+            .expect("[bluetooth_coc] header on its own line");
+        assert!(
+            coc.contains("enabled = true"),
+            "expected [bluetooth_coc].enabled = true; got:\n{toml}"
+        );
+        assert!(
+            coc.contains("discovery_enabled = true"),
+            "expected [bluetooth_coc].discovery_enabled = true; got:\n{toml}"
+        );
+        assert!(
+            coc.contains("bridge_to_tcp = true"),
+            "expected [bluetooth_coc].bridge_to_tcp = true; got:\n{toml}"
+        );
+        assert!(
+            coc.contains("psm = 0x0083"),
+            "expected [bluetooth_coc].psm = 0x0083; got:\n{toml}"
         );
 
         let wfd = toml.split("[wifi_direct]").nth(1).expect("[wifi_direct]");

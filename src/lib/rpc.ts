@@ -215,6 +215,47 @@ export async function startDaemon(): Promise<void> {
     // left alone.
     void invoke("plugin:pim-bluetooth|ensurePimName").catch(() => {});
     void invoke("plugin:pim-bluetooth|listenIncoming", { configPath }).catch(() => {});
+    // Bring up the L2CAP CoC acceptor in parallel. Rejects silently
+    // on Android 9 and below (the Kotlin side checks SDK_INT >= 29);
+    // there's no harm running both loops where supported, since the
+    // daemon already dedups duplicate sessions per (bd_addr) and the
+    // two transports register under distinct PSM / channel numbers.
+    // The Phase 4 GAP-advertising path will consume the assigned PSM
+    // returned in the resolution payload.
+    // `insecure: true` selects `listenUsingInsecureL2capChannel` so
+    // the channel doesn't require an LE bond first — Linux's kernel
+    // L2CAP CoC socket runs at `BT_SECURITY_LOW` by default and the
+    // PIM Hello/HelloAck handshake carries its own auth on top.
+    // Bonded pairs still work; insecure here just removes the
+    // *requirement* for one before the L2CAP CoC dial succeeds.
+    void invoke<{ psm?: number }>("plugin:pim-bluetooth|listenIncomingCoc", {
+      configPath,
+      insecure: true,
+    })
+      .then((r) => {
+        if (r && typeof r.psm === "number" && r.psm > 0) {
+          console.info(`[pim-bt-coc] listening psm=${r.psm}`);
+          // Phase 4: chain GAP advertising + scan once the acceptor
+          // is up. Advertising publishes the assigned PSM so remote
+          // scanners can dial without an out-of-band coordination
+          // step; the scanner picks up symmetric advertisements from
+          // other PIM nodes and auto-dials them.
+          void invoke("plugin:pim-bluetooth|startCocAdvertising", {
+            psm: r.psm,
+          }).catch((e) =>
+            console.warn(`[pim-bt-coc] startCocAdvertising failed: ${String(e)}`),
+          );
+          void invoke("plugin:pim-bluetooth|startCocScan", {
+            configPath,
+          }).catch((e) =>
+            console.warn(`[pim-bt-coc] startCocScan failed: ${String(e)}`),
+          );
+        }
+      })
+      .catch(() => {
+        // Pre-API-29 or insufficient permissions — RFCOMM stays the
+        // path for those devices.
+      });
     // Drive the already-bonded path so peers paired earlier still
     // come up immediately on daemon start.
     //
@@ -281,6 +322,9 @@ export async function stopDaemon(): Promise<void> {
   if (typeof navigator !== "undefined" &&
       navigator.userAgent.toLowerCase().includes("android")) {
     void invoke("plugin:pim-bluetooth|stopDiscovery").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCocAdvertising").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCocScan").catch(() => {});
+    void invoke("plugin:pim-bluetooth|stopCoc").catch(() => {});
     void invoke("plugin:pim-bluetooth|stopAll").catch(() => {});
     void invoke("plugin:pim-wifi-p2p|stop").catch(() => {});
     void invoke("plugin:pim-vpn|stop").catch(() => {});

@@ -10,9 +10,21 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.BluetoothLeAdvertiser
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import android.util.Log
+import androidx.annotation.RequiresApi
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -138,6 +150,38 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
          * peer that's slow to come up.
          */
         private const val REDIAL_COOLDOWN_MS = 10_000L
+
+        /**
+         * Default L2CAP CoC PSM matching `pim_bluetooth::coc::DEFAULT_PSM`
+         * on the kernel side. LE dynamic range is `0x0080..=0x00FF`;
+         * `0x0001..=0x007F` is SIG-assigned. Android's
+         * [BluetoothAdapter.listenUsingL2capChannel] ignores this on
+         * the acceptor side (it assigns its own dynamic PSM at listen
+         * time and exposes it via [BluetoothServerSocket.getPsm]); the
+         * caller bridges that assigned value out to the JS layer so
+         * Phase 4 GAP-advertising can publish it. On the initiator
+         * side the PSM is whichever number the peer advertised.
+         */
+        const val PIM_COC_DEFAULT_PSM = 0x0083
+
+        /**
+         * Minimum API level required for [BluetoothDevice.createL2capChannel]
+         * and [BluetoothAdapter.listenUsingL2capChannel]. The Linux
+         * desktop ships CoC support unconditionally; Android 9 and
+         * below stay on the RFCOMM fallback path that the rest of
+         * this plugin already implements.
+         */
+        const val COC_MIN_SDK = 29
+
+        /**
+         * PIM LE service UUID — matches `pim_bluetooth::coc::PIM_SERVICE_UUID`
+         * on the kernel side. GAP advertisements list this UUID in
+         * the ServiceUUIDs field; scanners filter incoming
+         * advertisements on the same UUID and read ServiceData under
+         * this key to extract the PSM (and optional truncated
+         * mesh-tag prefix).
+         */
+        val PIM_LE_SERVICE_UUID: UUID = UUID.fromString("e5c0d2a4-5b1f-4a3e-9d77-2c0a8b1f1a83")
     }
 
     @InvokeArg
@@ -269,6 +313,40 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
      * Scheduled at `listenIncoming` start, cancelled by `stopAll`.
      */
     private val outboundReconnectRunnable = Runnable { tryReconnectAllBondedPim() }
+
+    /**
+     * Live L2CAP CoC server socket. Distinct from [serverSocket] so
+     * a node can run RFCOMM and CoC accept loops in parallel — the
+     * Linux daemon supports both simultaneously and the Android side
+     * is structurally identical.
+     */
+    private var cocServerSocket: BluetoothServerSocket? = null
+    private val cocAccepting = AtomicBoolean(false)
+    private var cocAcceptThread: Thread? = null
+
+    /**
+     * Assigned PSM exposed by [BluetoothServerSocket.getPsm] after a
+     * successful [BluetoothAdapter.listenUsingL2capChannel]. Android
+     * picks this dynamically; the value flows back to JS via the
+     * `listenIncomingCoc` resolution payload so Phase 4 GAP-advertising
+     * can publish it. `null` until the listener binds.
+     */
+    @Volatile
+    private var cocAssignedPsm: Int? = null
+
+    /**
+     * Live LE advertise callback. Non-null while [startCocAdvertising]
+     * has an advertisement active. The callback is the handle to
+     * [BluetoothLeAdvertiser.stopAdvertising] — Android's `stopAdvertising`
+     * keys on identity equality of the callback instance.
+     */
+    private var leAdvertiseCallback: AdvertiseCallback? = null
+
+    /**
+     * Live LE scan callback. Same identity-handle pattern as
+     * [leAdvertiseCallback].
+     */
+    private var leScanCallback: ScanCallback? = null
 
     private fun adapter(): BluetoothAdapter? {
         val bm = activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -911,6 +989,7 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun stopAll(invoke: Invoke) {
         accepting.set(false)
+        cocAccepting.set(false)
         discovering.set(false)
         try { mainHandler.removeCallbacks(discoveryRestartRunnable) } catch (_: Exception) {}
         try { mainHandler.removeCallbacks(outboundReconnectRunnable) } catch (_: Exception) {}
@@ -931,6 +1010,20 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
         try { serverSocket?.close() } catch (_: IOException) {}
         serverSocket = null
         acceptThread = null
+        try { cocServerSocket?.close() } catch (_: IOException) {}
+        cocServerSocket = null
+        cocAcceptThread = null
+        cocAssignedPsm = null
+        val advCb = leAdvertiseCallback
+        leAdvertiseCallback = null
+        if (advCb != null) {
+            try { adapter()?.bluetoothLeAdvertiser?.stopAdvertising(advCb) } catch (_: Throwable) {}
+        }
+        val scanCb = leScanCallback
+        leScanCallback = null
+        if (scanCb != null) {
+            try { adapter()?.bluetoothLeScanner?.stopScan(scanCb) } catch (_: Throwable) {}
+        }
         for (b in bridges) {
             b.close()
         }
@@ -1176,6 +1269,494 @@ class BluetoothPlugin(private val activity: Activity) : Plugin(activity) {
             )
             null
         }
+    }
+
+    @InvokeArg
+    class ListenCocArgs {
+        /**
+         * Same `configPath` as [ListenArgs.configPath]. Required so
+         * inbound CoC sessions can drive the Hello protocol with the
+         * local identity baked in.
+         */
+        lateinit var configPath: String
+
+        /**
+         * Whether to use the insecure listen variant
+         * ([BluetoothAdapter.listenUsingInsecureL2capChannel]) which
+         * skips MITM-protected pairing. Defaults to `false` (secure)
+         * — only enable in dev/test where the LE pair flow is in the
+         * way. Production must keep this `false`.
+         */
+        var insecure: Boolean? = null
+    }
+
+    @InvokeArg
+    class ConnectCocArgs {
+        lateinit var address: String
+        /** Same `configPath` semantics as [ConnectArgs.configPath]. */
+        lateinit var configPath: String
+        /**
+         * Remote PSM to dial. Inside the LE dynamic range
+         * `0x0080..=0x00FF` for application-defined channels;
+         * `0x0001..=0x007F` is SIG-assigned. Defaults to
+         * [PIM_COC_DEFAULT_PSM] when omitted.
+         */
+        var psm: Int? = null
+        /** Mirrors `[bluetooth_coc].peer_bdaddr_type` on the daemon side. */
+        var insecure: Boolean? = null
+    }
+
+    /**
+     * Bind a listening L2CAP CoC channel and start accepting inbound
+     * sessions. Idempotent — repeated calls return immediately if the
+     * CoC accept loop is already running.
+     *
+     * Resolves with `{ psm }` where `psm` is the value Android assigned
+     * via [BluetoothServerSocket.getPsm]. The Phase 4 GAP-advertising
+     * code path consumes that PSM and publishes it as service-data so
+     * remote initiators can dial without an out-of-band coordination
+     * step. Pre-API-29 this command rejects — Android 9 and below
+     * fall back to the RFCOMM path.
+     */
+    @Command
+    fun listenIncomingCoc(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.reject("L2CAP CoC requires Android $COC_MIN_SDK (API 29+); have ${Build.VERSION.SDK_INT}")
+            return
+        }
+        listenIncomingCocImpl(invoke)
+    }
+
+    @RequiresApi(COC_MIN_SDK)
+    private fun listenIncomingCocImpl(invoke: Invoke) {
+        if (cocAccepting.get()) {
+            val payload = mutableMapOf<String, Any>()
+            cocAssignedPsm?.let { payload["psm"] = it }
+            invoke.resolveObject(payload)
+            return
+        }
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val args = invoke.parseArgs(ListenCocArgs::class.java)
+        configPath = args.configPath
+        val insecure = args.insecure == true
+        val ss = try {
+            if (insecure) {
+                a.listenUsingInsecureL2capChannel()
+            } else {
+                a.listenUsingL2capChannel()
+            }
+        } catch (e: SecurityException) {
+            invoke.reject("BLUETOOTH_CONNECT missing for L2CAP listen: ${e.message}")
+            return
+        } catch (e: IOException) {
+            invoke.reject("listenUsingL2capChannel failed: ${e.message}")
+            return
+        }
+        // `getPsm()` is part of the public API on 29+; it returns the
+        // value the adapter picked for this listener. Phase 4 puts it
+        // into the LE advertisement's service-data payload.
+        val psm = try {
+            ss.psm
+        } catch (e: Throwable) {
+            Log.w(TAG, "BluetoothServerSocket.getPsm failed: ${e.message}")
+            -1
+        }
+        cocServerSocket = ss
+        cocAssignedPsm = psm
+        cocAccepting.set(true)
+        cocAcceptThread = thread(start = true, isDaemon = true, name = "pim-bt-coc-accept") {
+            Log.i(TAG, "coc listener bound psm=$psm")
+            while (cocAccepting.get()) {
+                val sock = try {
+                    ss.accept()
+                } catch (e: IOException) {
+                    if (cocAccepting.get()) {
+                        Log.w(TAG, "coc accept failed: ${e.message}")
+                    }
+                    null
+                }
+                if (sock != null) {
+                    Log.i(TAG, "coc accept from ${runCatching { sock.remoteDevice?.address }.getOrNull()}")
+                    handshakeAndBridgeCoc(sock, initiator = false)
+                }
+            }
+            Log.i(TAG, "coc accept loop exited")
+        }
+        invoke.resolveObject(mapOf("psm" to psm))
+    }
+
+    /**
+     * Open an outbound L2CAP CoC channel to [ConnectCocArgs.address]
+     * on [ConnectCocArgs.psm] (or [PIM_COC_DEFAULT_PSM]) and start a
+     * bridge. Returns `{ address, psm, success }`. Pre-API-29 this
+     * rejects so callers can fall through to `connect` (RFCOMM).
+     */
+    @Command
+    fun connectCoc(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.reject("L2CAP CoC requires Android $COC_MIN_SDK (API 29+); have ${Build.VERSION.SDK_INT}")
+            return
+        }
+        connectCocImpl(invoke)
+    }
+
+    @RequiresApi(COC_MIN_SDK)
+    private fun connectCocImpl(invoke: Invoke) {
+        val args = invoke.parseArgs(ConnectCocArgs::class.java)
+        val a = adapter()
+        val psm = args.psm ?: PIM_COC_DEFAULT_PSM
+        if (a == null || !a.isEnabled) {
+            invoke.resolveObject(
+                mapOf("address" to args.address, "psm" to psm, "success" to false),
+            )
+            return
+        }
+        thread(start = true, isDaemon = true, name = "pim-bt-coc-connect:${args.address}") {
+            outboundConnectsInFlight.incrementAndGet()
+            try {
+                try { a.cancelDiscovery() } catch (_: SecurityException) {}
+                val device = try {
+                    a.getRemoteDevice(args.address)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "coc: invalid bt address ${args.address}: ${e.message}")
+                    invoke.resolveObject(
+                        mapOf("address" to args.address, "psm" to psm, "success" to false),
+                    )
+                    return@thread
+                }
+                val sock = try {
+                    if (args.insecure == true) {
+                        device.createInsecureL2capChannel(psm)
+                    } else {
+                        device.createL2capChannel(psm)
+                    }
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "coc createL2capChannel security: ${e.message}")
+                    invoke.resolveObject(
+                        mapOf("address" to args.address, "psm" to psm, "success" to false),
+                    )
+                    return@thread
+                } catch (e: IOException) {
+                    Log.w(TAG, "coc createL2capChannel io: ${e.message}")
+                    invoke.resolveObject(
+                        mapOf("address" to args.address, "psm" to psm, "success" to false),
+                    )
+                    return@thread
+                }
+                try {
+                    sock.connect()
+                } catch (e: IOException) {
+                    Log.w(TAG, "coc connect ${args.address} psm=$psm failed: ${e.message}")
+                    try { sock.close() } catch (_: IOException) {}
+                    invoke.resolveObject(
+                        mapOf("address" to args.address, "psm" to psm, "success" to false),
+                    )
+                    return@thread
+                }
+                configPath = args.configPath
+                val ok = handshakeAndBridgeCoc(sock, initiator = true)
+                invoke.resolveObject(
+                    mapOf("address" to args.address, "psm" to psm, "success" to ok),
+                )
+            } finally {
+                outboundConnectsInFlight.decrementAndGet()
+            }
+        }
+    }
+
+    /**
+     * Tear down the CoC accept loop and its bridges. RFCOMM bridges
+     * survive — operators can disable one transport without touching
+     * the other. `stopAll` still tears both down in one shot.
+     */
+    @Command
+    fun stopCoc(invoke: Invoke) {
+        cocAccepting.set(false)
+        try { cocServerSocket?.close() } catch (_: IOException) {}
+        cocServerSocket = null
+        cocAcceptThread = null
+        cocAssignedPsm = null
+        // Bridge sessions owned by `bridges` mix RFCOMM + CoC — leave
+        // them to `stopAll` rather than scanning here. Operators who
+        // only want to drop CoC sessions can call `stopAll` instead.
+        invoke.resolve()
+    }
+
+    @InvokeArg
+    class StartCocAdvertisingArgs {
+        /**
+         * PSM the local CoC listener bound to (from
+         * `listenIncomingCoc`'s resolution payload). Published as a
+         * little-endian u16 in ServiceData under [PIM_LE_SERVICE_UUID]
+         * so remote scanners can dial it. Pass `0` to advertise the
+         * presence without inviting a dial (acceptor-only deployments
+         * that want to be discoverable for pairing UI).
+         */
+        var psm: Int = 0
+    }
+
+    /**
+     * Register an LE GAP advertisement that lists [PIM_LE_SERVICE_UUID]
+     * in ServiceUUIDs and packs the supplied PSM into ServiceData.
+     * Idempotent — repeated calls replace the previous advertisement.
+     * Pre-API-26 this rejects (the advertise API is API-21+ but
+     * `BluetoothLeAdvertiser` returns null on devices without LE
+     * peripheral support; we still gate at `COC_MIN_SDK = 29` so the
+     * UX matches `listenIncomingCoc`).
+     */
+    @Command
+    fun startCocAdvertising(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.reject("L2CAP CoC advertising requires Android $COC_MIN_SDK")
+            return
+        }
+        val args = invoke.parseArgs(StartCocAdvertisingArgs::class.java)
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val advertiser: BluetoothLeAdvertiser? = try {
+            a.bluetoothLeAdvertiser
+        } catch (e: SecurityException) {
+            Log.w(TAG, "bluetoothLeAdvertiser security: ${e.message}")
+            null
+        }
+        if (advertiser == null) {
+            invoke.reject("this device does not support LE advertising")
+            return
+        }
+        // Tear down any previous advertisement first so the caller
+        // can update the PSM without first invoking stopCocAdvertising.
+        leAdvertiseCallback?.let {
+            try { advertiser.stopAdvertising(it) } catch (_: Throwable) {}
+        }
+        leAdvertiseCallback = null
+
+        val payload = ByteArray(2)
+        payload[0] = (args.psm and 0xFF).toByte()
+        payload[1] = ((args.psm shr 8) and 0xFF).toByte()
+        // The 31-byte legacy GAP-advertising envelope can't hold both
+        // a 128-bit service UUID (18 B AD record) and a 128-bit
+        // service-data AD (18 B UUID + payload) plus the 3-byte flags
+        // record the controller prepends — that's ~41 B and Android
+        // rejects with ADVERTISE_FAILED_DATA_TOO_LARGE. Split: put
+        // the ServiceUUID alone in the primary advertising packet so
+        // remote ScanFilter.setServiceUuid matches, and ship the PSM
+        // bytes in the scan-response packet (separate 31-byte budget,
+        // delivered to active scanners). Both Android and BlueZ merge
+        // adv + scan-response when surfacing ScanResult / Device1
+        // properties, so the scanner side picks up both fields as if
+        // they were in one record.
+        val advData = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
+            .addServiceUuid(ParcelUuid(PIM_LE_SERVICE_UUID))
+            .build()
+        val scanResp = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
+            .addServiceData(ParcelUuid(PIM_LE_SERVICE_UUID), payload)
+            .build()
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setConnectable(true)
+            .setTimeout(0)
+            .build()
+
+        val cb = object : AdvertiseCallback() {
+            override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                Log.i(TAG, "coc advertise started psm=${args.psm}")
+            }
+            override fun onStartFailure(errorCode: Int) {
+                Log.w(TAG, "coc advertise start failed: $errorCode")
+            }
+        }
+        try {
+            advertiser.startAdvertising(settings, advData, scanResp, cb)
+            leAdvertiseCallback = cb
+            invoke.resolveObject(mapOf("psm" to args.psm))
+        } catch (e: SecurityException) {
+            invoke.reject("BLUETOOTH_ADVERTISE permission missing: ${e.message}")
+        }
+    }
+
+    /** Stop the LE advertisement. Idempotent. */
+    @Command
+    fun stopCocAdvertising(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.resolve()
+            return
+        }
+        val a = adapter()
+        val cb = leAdvertiseCallback
+        leAdvertiseCallback = null
+        if (a != null && cb != null) {
+            try { a.bluetoothLeAdvertiser?.stopAdvertising(cb) } catch (_: Throwable) {}
+        }
+        invoke.resolve()
+    }
+
+    @InvokeArg
+    class StartCocScanArgs {
+        /** `pim.toml` path; the dial that fires on each match reuses it. */
+        lateinit var configPath: String
+    }
+
+    /**
+     * Start an LE GAP scan filtered by [PIM_LE_SERVICE_UUID]. Each
+     * matching advertisement triggers an auto-dial via [connectCoc]
+     * using the PSM packed into the advertisement's ServiceData.
+     * Idempotent — repeated calls leave the existing scan in place.
+     */
+    @Command
+    fun startCocScan(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.reject("L2CAP CoC scan requires Android $COC_MIN_SDK")
+            return
+        }
+        val args = invoke.parseArgs(StartCocScanArgs::class.java)
+        configPath = args.configPath
+        if (leScanCallback != null) {
+            invoke.resolve()
+            return
+        }
+        val a = adapter()
+        if (a == null || !a.isEnabled) {
+            invoke.reject("bluetooth adapter unavailable or disabled")
+            return
+        }
+        val scanner: BluetoothLeScanner? = try {
+            a.bluetoothLeScanner
+        } catch (e: SecurityException) {
+            Log.w(TAG, "bluetoothLeScanner security: ${e.message}")
+            null
+        }
+        if (scanner == null) {
+            invoke.reject("this device does not support LE scanning")
+            return
+        }
+        val filter = ScanFilter.Builder()
+            .setServiceUuid(ParcelUuid(PIM_LE_SERVICE_UUID))
+            .build()
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val sr = result.scanRecord ?: return
+                val data = sr.serviceData?.get(ParcelUuid(PIM_LE_SERVICE_UUID)) ?: return
+                if (data.size < 2) return
+                val psm = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
+                if (psm == 0) return
+                val device = try { result.device } catch (_: SecurityException) { return }
+                val addr = try { device.address ?: return } catch (_: SecurityException) { return }
+                val cfg = configPath ?: return
+                Log.i(TAG, "coc scan match addr=$addr psm=$psm")
+                // Auto-dial. Reusing the existing connectCoc thread
+                // path means dedup, log-target, and lifecycle are all
+                // shared — no new state machine.
+                thread(start = true, isDaemon = true, name = "pim-bt-coc-scan-dial:$addr") {
+                    outboundConnectsInFlight.incrementAndGet()
+                    try {
+                        try { a.cancelDiscovery() } catch (_: SecurityException) {}
+                        // Insecure channel — Linux's kernel L2CAP CoC
+                        // socket defaults to `BT_SECURITY_LOW` (no
+                        // bonding required) and Android's secure
+                        // `createL2capChannel` would otherwise force
+                        // an LE pairing dance on first sight. The
+                        // PIM Hello/HelloAck handshake carries its
+                        // own auth (Ed25519 + mesh-tag) on top, so
+                        // dropping link-layer pairing here is the
+                        // intended posture for Phase 4 auto-dial.
+                        val sock = try {
+                            device.createInsecureL2capChannel(psm)
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "coc scan-dial createInsecureL2capChannel failed: ${e.message}")
+                            return@thread
+                        }
+                        try {
+                            sock.connect()
+                        } catch (e: IOException) {
+                            Log.w(TAG, "coc scan-dial connect failed: ${e.message}")
+                            try { sock.close() } catch (_: IOException) {}
+                            return@thread
+                        }
+                        configPath = cfg
+                        handshakeAndBridgeCoc(sock, initiator = true)
+                    } finally {
+                        outboundConnectsInFlight.decrementAndGet()
+                    }
+                }
+            }
+            override fun onScanFailed(errorCode: Int) {
+                Log.w(TAG, "coc scan failed: $errorCode")
+            }
+        }
+        try {
+            scanner.startScan(listOf(filter), settings, cb)
+            leScanCallback = cb
+            invoke.resolve()
+        } catch (e: SecurityException) {
+            invoke.reject("BLUETOOTH_SCAN permission missing: ${e.message}")
+        }
+    }
+
+    /** Stop the LE GAP scan. Idempotent. */
+    @Command
+    fun stopCocScan(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < COC_MIN_SDK) {
+            invoke.resolve()
+            return
+        }
+        val a = adapter()
+        val cb = leScanCallback
+        leScanCallback = null
+        if (a != null && cb != null) {
+            try { a.bluetoothLeScanner?.stopScan(cb) } catch (_: Throwable) {}
+        }
+        invoke.resolve()
+    }
+
+    /**
+     * CoC counterpart to [handshakeAndBridge]. The handshake protocol
+     * is identical; routes through [CocSession] so the call-site stays
+     * self-describing.
+     */
+    private fun handshakeAndBridgeCoc(btSock: BluetoothSocket, initiator: Boolean): Boolean {
+        val cfg = configPath
+        if (cfg == null) {
+            Log.w(TAG, "handshakeAndBridgeCoc: configPath not set; closing socket")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
+        val established = try {
+            CocSession.runHandshake(btSock, initiator, cfg)
+        } catch (e: IOException) {
+            Log.w(TAG, "coc handshake failed: ${e.message}")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
+        val peerNodeId = try {
+            hexToBytes(established.peer.nodeId)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "coc: peer node_id not 16-byte hex: ${e.message}")
+            try { btSock.close() } catch (_: IOException) {}
+            return false
+        }
+        val originLabel = "${if (initiator) "out" else "in"}-coc:${established.bdAddr}"
+        startBridge(btSock, originLabel = originLabel, peerNodeId = peerNodeId)
+        try {
+            PimDaemon.nativeNotifyRfcommPeerDiscovered(established.peer.nodeId)
+        } catch (e: Throwable) {
+            Log.w(TAG, "nativeNotifyRfcommPeerDiscovered (coc) failed: ${e.message}")
+        }
+        return true
     }
 
     /**

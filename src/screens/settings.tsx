@@ -56,6 +56,7 @@ import { IdentitySection } from "@/components/settings/sections/identity-section
 import { InterfaceSection } from "@/components/settings/sections/interface-section";
 import { DiscoverySection } from "@/components/settings/sections/discovery-section";
 import { BluetoothSection } from "@/components/settings/sections/bluetooth-section";
+import { BluetoothCocSection } from "@/components/settings/sections/bluetooth-coc-section";
 import { BluetoothRfcommSection } from "@/components/settings/sections/bluetooth-rfcomm-section";
 import { WifiDirectSection } from "@/components/settings/sections/wifi-direct-section";
 import { TransportSection } from "@/components/settings/sections/transport-section";
@@ -109,6 +110,8 @@ function renderSection(id: SectionId, args: SectionRendererArgs): ReactNode {
       return <BluetoothSection {...args} />;
     case "bluetooth_rfcomm":
       return <BluetoothRfcommSection {...args} />;
+    case "bluetooth_coc":
+      return <BluetoothCocSection {...args} />;
     case "wifi_direct":
       return <WifiDirectSection {...args} />;
     case "transport":
