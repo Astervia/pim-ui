@@ -22,7 +22,7 @@ jobs:
     dependency-review:
         runs-on: ubuntu-22.04
         steps:
-            - uses: actions/checkout@v6
+            - uses: actions/checkout@v7
 
             - uses: actions/dependency-review-action@v5
               with:
