@@ -122,7 +122,7 @@ jobs:
                   codesign --force -s - --entitlements entitlements/pim-bt-rfcomm-mac.entitlements "$DST"
 
             - name: Build Tauri bundles
-              uses: tauri-apps/tauri-action@v0
+              uses: tauri-apps/tauri-action@v1
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   # Tauri auto-updater signing — see https://v2.tauri.app/plugin/updater/
